@@ -1,0 +1,311 @@
+//! Connexion au compte Microsoft.
+//! Chaîne : Microsoft (device code) → Xbox Live → XSTS → services Minecraft.
+
+use crate::cache::sha1_bytes;
+use anyhow::{anyhow, bail, Context, Result};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const TENANT: &str = "consumers";
+const SCOPE: &str = "XboxLive.signin offline_access";
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// Compte sauvegardé sur le disque. Seul le jeton de rafraîchissement est conservé.
+#[derive(Serialize, Deserialize)]
+pub struct Account {
+    pub name: String,
+    pub uuid: String,
+    pub refresh_token: String,
+}
+
+/// Session obtenue auprès de Minecraft, valable quelques heures.
+pub struct Session {
+    pub name: String,
+    pub uuid: String,
+    pub access_token: String,
+}
+
+/// Identité transmise au jeu au lancement.
+pub struct Auth {
+    pub name: String,
+    pub uuid: String,
+    pub token: String,
+    pub user_type: &'static str,
+}
+
+impl Auth {
+    pub fn offline(name: &str) -> Self {
+        let h = sha1_bytes(format!("OfflinePlayer:{name}").as_bytes());
+        Self { name: name.into(), uuid: dashed(&h), token: "0".into(), user_type: "legacy" }
+    }
+
+    pub fn from_session(s: Session) -> Self {
+        Self { name: s.name, uuid: s.uuid, token: s.access_token, user_type: "msa" }
+    }
+}
+
+fn dashed(h: &str) -> String {
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+pub fn http_client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .user_agent("crismilauncher/0.1")
+        .timeout(Duration::from_secs(30))
+        .build()?)
+}
+
+fn token_url() -> String {
+    format!("https://login.microsoftonline.com/{TENANT}/oauth2/v2.0/token")
+}
+
+#[derive(Deserialize)]
+struct DeviceCodeResp {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+    interval: u64,
+}
+
+#[derive(Deserialize)]
+struct TokenResp {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    error: Option<String>,
+    error_description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct XboxAuth {
+    token: String,
+    display_claims: DisplayClaims,
+}
+
+#[derive(Deserialize)]
+struct DisplayClaims {
+    xui: Vec<Xui>,
+}
+
+#[derive(Deserialize)]
+struct Xui {
+    uhs: String,
+}
+
+#[derive(Deserialize)]
+struct McLogin {
+    access_token: String,
+}
+
+#[derive(Deserialize)]
+struct Profile {
+    id: String,
+    name: String,
+}
+
+/// Connexion interactive : affiche une URL et un code à saisir dans le navigateur.
+pub async fn login(http: &reqwest::Client, cid: &str) -> Result<Account> {
+    let dc: DeviceCodeResp = http
+        .post(format!("https://login.microsoftonline.com/{TENANT}/oauth2/v2.0/devicecode"))
+        .form(&[("client_id", cid), ("scope", SCOPE)])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    println!("Ouvre {} et entre le code : {}", dc.verification_uri, dc.user_code);
+
+    let deadline = Instant::now() + Duration::from_secs(dc.expires_in);
+    let mut wait = dc.interval.max(1);
+    let tokens = loop {
+        if Instant::now() >= deadline {
+            bail!("le code a expiré, relance la connexion");
+        }
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+
+        let resp: TokenResp = http
+            .post(token_url())
+            .form(&[
+                ("grant_type", DEVICE_GRANT),
+                ("client_id", cid),
+                ("device_code", dc.device_code.as_str()),
+            ])
+            .send()
+            .await?
+            .json()
+            .await?;
+
+        let err = resp.error.clone();
+        match err.as_deref() {
+            None => break resp,
+            Some("authorization_pending") => {}
+            Some("slow_down") => wait += 5,
+            Some(other) => bail!(
+                "connexion refusée ({other}) : {}",
+                resp.error_description.clone().unwrap_or_default()
+            ),
+        }
+    };
+
+    let ms_access = tokens.access_token.context("réponse Microsoft sans jeton d'accès")?;
+    let ms_refresh = tokens
+        .refresh_token
+        .context("réponse Microsoft sans jeton de rafraîchissement")?;
+    let session = minecraft_login(http, &ms_access).await?;
+    Ok(Account { name: session.name, uuid: session.uuid, refresh_token: ms_refresh })
+}
+
+/// Renouvelle la session à partir du compte sauvegardé. Le jeton de rafraîchissement peut changer.
+pub async fn refresh_session(
+    http: &reqwest::Client,
+    acc: &Account,
+    path: &Path,
+    cid: &str,
+) -> Result<Session> {
+    let resp: TokenResp = http
+        .post(token_url())
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", cid),
+            ("refresh_token", acc.refresh_token.as_str()),
+            ("scope", SCOPE),
+        ])
+        .send()
+        .await?
+        .json()
+        .await?;
+
+    let ms_access = resp
+        .access_token
+        .ok_or_else(|| anyhow!("session expirée : reconnecte-toi avec « crismilauncher login »"))?;
+
+    if let Some(new_refresh) = resp.refresh_token {
+        save_account(
+            path,
+            &Account { name: acc.name.clone(), uuid: acc.uuid.clone(), refresh_token: new_refresh },
+        )?;
+    }
+    minecraft_login(http, &ms_access).await
+}
+
+/// Xbox Live → XSTS → Minecraft, puis vérification de la licence et du profil.
+async fn minecraft_login(http: &reqwest::Client, ms_access: &str) -> Result<Session> {
+    let xbl: XboxAuth = xbox_post(
+        http,
+        "https://user.auth.xboxlive.com/user/authenticate",
+        &json!({
+            "Properties": {
+                "AuthMethod": "RPS",
+                "SiteName": "user.auth.xboxlive.com",
+                "RpsTicket": format!("d={ms_access}")
+            },
+            "RelyingParty": "http://auth.xboxlive.com",
+            "TokenType": "JWT"
+        }),
+    )
+    .await?;
+
+    let xsts: XboxAuth = xbox_post(
+        http,
+        "https://xsts.auth.xboxlive.com/xsts/authorize",
+        &json!({
+            "Properties": { "SandboxId": "RETAIL", "UserTokens": [xbl.token.clone()] },
+            "RelyingParty": "rp://api.minecraftservices.com/",
+            "TokenType": "JWT"
+        }),
+    )
+    .await?;
+
+    let uhs = &xsts
+        .display_claims
+        .xui
+        .first()
+        .context("réponse Xbox sans identifiant utilisateur")?
+        .uhs;
+    let resp = http
+        .post("https://api.minecraftservices.com/authentication/login_with_xbox")
+        .json(&json!({ "identityToken": format!("XBL3.0 x={uhs};{}", xsts.token) }))
+        .send()
+        .await?;
+    if resp.status() == reqwest::StatusCode::FORBIDDEN {
+        bail!(
+            "Mojang n'a pas encore approuvé cet identifiant d'application (erreur 403). \
+             Fais la demande sur https://aka.ms/mce-reviewappid, puis réessaie."
+        );
+    }
+    let mc: McLogin = resp.error_for_status()?.json().await?;
+
+    let store: Value = http
+        .get("https://api.minecraftservices.com/entitlements/mcstore")
+        .bearer_auth(&mc.access_token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    if store["items"].as_array().map_or(true, |items| items.is_empty()) {
+        bail!("ce compte Microsoft ne possède pas Minecraft Java Edition");
+    }
+
+    let profile: Profile = http
+        .get("https://api.minecraftservices.com/minecraft/profile")
+        .bearer_auth(&mc.access_token)
+        .send()
+        .await?
+        .error_for_status()
+        .context("ce compte n'a pas encore de profil Minecraft : lance le jeu une fois avec le launcher officiel")?
+        .json()
+        .await?;
+
+    Ok(Session { name: profile.name, uuid: profile.id, access_token: mc.access_token })
+}
+
+async fn xbox_post<T: DeserializeOwned>(http: &reqwest::Client, url: &str, body: &Value) -> Result<T> {
+    let resp = http.post(url).header("Accept", "application/json").json(body).send().await?;
+    let status = resp.status();
+    let value: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        match value.get("XErr").and_then(Value::as_u64) {
+            Some(code) => bail!("{}", xbox_error(code)),
+            None => bail!("{url} a répondu {status}"),
+        }
+    }
+    Ok(serde_json::from_value(value)?)
+}
+
+fn xbox_error(code: u64) -> String {
+    match code {
+        2148916233 => "ce compte Microsoft n'a pas de profil Xbox : crée-le sur xbox.com puis réessaie".into(),
+        2148916235 => "Xbox Live n'est pas disponible dans ton pays".into(),
+        2148916238 => "compte enfant : un adulte doit l'ajouter à un groupe familial".into(),
+        other => format!("erreur Xbox {other}"),
+    }
+}
+
+pub fn load_account(path: &Path) -> Result<Option<Account>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::from_slice(&std::fs::read(path)?)?))
+}
+
+pub fn save_account(path: &Path, acc: &Account) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, serde_json::to_vec_pretty(acc)?)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(())
+}
+
+pub fn delete_account(path: &Path) -> Result<()> {
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}

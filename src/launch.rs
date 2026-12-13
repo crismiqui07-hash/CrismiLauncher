@@ -1,0 +1,118 @@
+//! Construction et exécution de la commande Java.
+
+use crate::auth::Auth;
+use crate::instance::{extract_natives, InstanceMeta};
+use anyhow::{anyhow, bail, Context, Result};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub fn launch(root: &Path, meta: &InstanceMeta, java: &str, memory: &str, auth: &Auth) -> Result<()> {
+    let game_dir = root.join(".minecraft");
+    let natives = root.join("natives");
+    let lib_dir = root.join("libraries");
+    ensure_natives(&lib_dir, &natives)?;
+    let natives_str = natives.display().to_string();
+
+    let classpath = meta
+        .classpath
+        .iter()
+        .map(|p| root.join(p).display().to_string())
+        .collect::<Vec<_>>()
+        .join(":");
+
+    let vars: HashMap<&str, String> = HashMap::from([
+        ("natives_directory", natives_str.clone()),
+        ("launcher_name", "CrismiLauncher".to_string()),
+        ("launcher_version", env!("CARGO_PKG_VERSION").to_string()),
+        ("classpath", classpath),
+        ("classpath_separator", ":".to_string()),
+        ("library_directory", lib_dir.display().to_string()),
+        ("version_name", meta.minecraft_version.clone()),
+        ("version_type", "release".to_string()),
+        ("auth_player_name", auth.name.clone()),
+        ("auth_uuid", auth.uuid.clone()),
+        ("auth_access_token", auth.token.clone()),
+        ("auth_xuid", String::new()),
+        ("clientid", String::new()),
+        ("user_type", auth.user_type.to_string()),
+        ("user_properties", "{}".to_string()),
+        ("game_directory", game_dir.display().to_string()),
+        ("assets_root", meta.assets_dir.clone()),
+        ("assets_index_name", meta.asset_index.clone()),
+    ]);
+
+    // Le chemin des natives est toujours fixé ici, indépendamment du JSON Mojang.
+    // C'est ce qui manquait quand liblwjgl.so n'était pas trouvé.
+    let mut cmd = Command::new(java);
+    cmd.current_dir(&game_dir)
+        .arg(format!("-Xmx{memory}"))
+        .arg(format!("-Djava.library.path={natives_str}"))
+        .arg(format!("-Dorg.lwjgl.librarypath={natives_str}"))
+        .args(
+            meta.jvm_args
+                .iter()
+                .map(|a| substitute(a, &vars))
+                .filter(|a| !a.starts_with("-Djava.library.path=")),
+        )
+        .arg(&meta.main_class)
+        .args(meta.game_args.iter().map(|a| substitute(a, &vars)));
+
+    tracing::info!("lancement de « {} » avec {java}", meta.name);
+    let status = cmd
+        .status()
+        .with_context(|| format!("impossible de lancer Java ({java})"))?;
+    if !status.success() {
+        bail!("Minecraft s'est arrêté avec {status}");
+    }
+    Ok(())
+}
+
+/// Si le dossier natives est vide (instance créée avec une ancienne version), on extrait
+/// les jars natifs Linux depuis les bibliothèques.
+fn ensure_natives(lib_dir: &Path, natives: &Path) -> Result<()> {
+    std::fs::create_dir_all(natives)?;
+    let has_so = std::fs::read_dir(natives)?
+        .filter_map(Result::ok)
+        .any(|e| e.file_name().to_string_lossy().ends_with(".so"));
+    if has_so {
+        return Ok(());
+    }
+
+    let mut jars = Vec::new();
+    collect_natives_jars(lib_dir, &mut jars)?;
+    if jars.is_empty() {
+        bail!("aucune bibliothèque native trouvée : relance « crismilauncher install » pour cette instance");
+    }
+    for jar in &jars {
+        extract_natives(jar, natives)?;
+    }
+    tracing::info!("{} jar(s) natif(s) extrait(s)", jars.len());
+    Ok(())
+}
+
+fn collect_natives_jars(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_natives_jars(&path, out)?;
+        } else {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .ok_or_else(|| anyhow!("nom de fichier invalide"))?;
+            if name.ends_with("-natives-linux.jar") {
+                out.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn substitute(arg: &str, vars: &HashMap<&str, String>) -> String {
+    let mut out = arg.to_string();
+    for (key, value) in vars {
+        out = out.replace(&format!("${{{key}}}"), value);
+    }
+    out
+}

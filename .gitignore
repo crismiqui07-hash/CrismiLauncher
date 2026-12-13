@@ -1,0 +1,7 @@
+# Compilation Rust
+target/
+# Fichiers générés par build-appimage.sh
+build/
+*.AppImage
+# Données locales (comptes, instances) : ne jamais les versionner
+*.part
