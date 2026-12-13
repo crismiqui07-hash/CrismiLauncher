@@ -26,6 +26,11 @@ pub struct Account {
     pub name: String,
     pub uuid: String,
     pub refresh_token: String,
+    /// Jeton Minecraft mis en cache et son échéance (secondes Unix)
+    #[serde(default)]
+    pub mc_token: String,
+    #[serde(default)]
+    pub mc_expires: u64,
 }
 
 /// Session obtenue auprès de Minecraft, valable quelques heures.
@@ -33,6 +38,7 @@ pub struct Session {
     pub name: String,
     pub uuid: String,
     pub access_token: String,
+    pub expires_at: u64,
 }
 
 /// Identité transmise au jeu au lancement.
@@ -106,6 +112,8 @@ struct Xui {
 #[derive(Deserialize)]
 struct McLogin {
     access_token: String,
+    #[serde(default)]
+    expires_in: u64,
 }
 
 #[derive(Deserialize)]
@@ -163,7 +171,13 @@ pub async fn login(http: &reqwest::Client, cid: &str) -> Result<Account> {
         .refresh_token
         .context("réponse Microsoft sans jeton de rafraîchissement")?;
     let session = minecraft_login(http, &ms_access).await?;
-    Ok(Account { name: session.name, uuid: session.uuid, refresh_token: ms_refresh })
+    Ok(Account {
+        name: session.name,
+        uuid: session.uuid,
+        refresh_token: ms_refresh,
+        mc_token: session.access_token,
+        mc_expires: session.expires_at,
+    })
 }
 
 /// Renouvelle la session à partir du compte sauvegardé. Le jeton de rafraîchissement peut changer.
@@ -190,13 +204,19 @@ pub async fn refresh_session(
         .access_token
         .ok_or_else(|| anyhow!("session expirée : reconnecte-toi avec « crismilauncher login »"))?;
 
-    if let Some(new_refresh) = resp.refresh_token {
-        save_account(
-            path,
-            &Account { name: acc.name.clone(), uuid: acc.uuid.clone(), refresh_token: new_refresh },
-        )?;
-    }
-    minecraft_login(http, &ms_access).await
+    let new_refresh = resp.refresh_token.unwrap_or_else(|| acc.refresh_token.clone());
+    let session = minecraft_login(http, &ms_access).await?;
+    save_account(
+        path,
+        &Account {
+            name: session.name.clone(),
+            uuid: session.uuid.clone(),
+            refresh_token: new_refresh,
+            mc_token: session.access_token.clone(),
+            mc_expires: session.expires_at,
+        },
+    )?;
+    Ok(session)
 }
 
 /// Xbox Live → XSTS → Minecraft, puis vérification de la licence et du profil.
@@ -268,7 +288,8 @@ async fn minecraft_login(http: &reqwest::Client, ms_access: &str) -> Result<Sess
         .json()
         .await?;
 
-    Ok(Session { name: profile.name, uuid: profile.id, access_token: mc.access_token })
+    let expires_at = now_secs() + if mc.expires_in == 0 { 86_000 } else { mc.expires_in };
+    Ok(Session { name: profile.name, uuid: profile.id, access_token: mc.access_token, expires_at })
 }
 
 async fn xbox_post<T: DeserializeOwned>(http: &reqwest::Client, url: &str, body: &Value) -> Result<T> {
@@ -291,6 +312,26 @@ fn xbox_error(code: u64) -> String {
         2148916238 => "compte enfant : un adulte doit l'ajouter à un groupe familial".into(),
         other => format!("erreur Xbox {other}"),
     }
+}
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Session encore valable : aucun aller-retour réseau au lancement.
+pub fn cached_session(acc: &Account) -> Option<Session> {
+    if acc.mc_token.is_empty() || now_secs() + 900 >= acc.mc_expires {
+        return None;
+    }
+    Some(Session {
+        name: acc.name.clone(),
+        uuid: acc.uuid.clone(),
+        access_token: acc.mc_token.clone(),
+        expires_at: acc.mc_expires,
+    })
 }
 
 pub fn load_account(path: &Path) -> Result<Option<Account>> {

@@ -7,6 +7,28 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Réglages du ramasse-miettes G1 (préréglage répandu pour Minecraft) :
+/// pauses plus courtes et collectes complètes évitées.
+const TUNING: &[&str] = &[
+    "-XX:+UseG1GC",
+    "-XX:+ParallelRefProcEnabled",
+    "-XX:MaxGCPauseMillis=200",
+    "-XX:+UnlockExperimentalVMOptions",
+    "-XX:+DisableExplicitGC",
+    "-XX:G1NewSizePercent=30",
+    "-XX:G1MaxNewSizePercent=40",
+    "-XX:G1HeapRegionSize=8M",
+    "-XX:G1ReservePercent=20",
+    "-XX:G1HeapWastePercent=5",
+    "-XX:G1MixedGCCountTarget=4",
+    "-XX:InitiatingHeapOccupancyPercent=15",
+    "-XX:G1MixedGCLiveThresholdPercent=90",
+    "-XX:G1RSetUpdatingPauseTimePercent=5",
+    "-XX:SurvivorRatio=32",
+    "-XX:+PerfDisableSharedMem",
+    "-XX:MaxTenuringThreshold=1",
+];
+
 pub fn launch(root: &Path, meta: &InstanceMeta, java: &str, memory: &str, auth: &Auth) -> Result<()> {
     let game_dir = root.join(".minecraft");
     let natives = root.join("natives");
@@ -46,7 +68,9 @@ pub fn launch(root: &Path, meta: &InstanceMeta, java: &str, memory: &str, auth: 
     // C'est ce qui manquait quand liblwjgl.so n'était pas trouvé.
     let mut cmd = Command::new(java);
     cmd.current_dir(&game_dir)
+        .arg(format!("-Xms{memory}"))
         .arg(format!("-Xmx{memory}"))
+        .args(TUNING)
         .arg(format!("-Djava.library.path={natives_str}"))
         .arg(format!("-Dorg.lwjgl.librarypath={natives_str}"))
         .args(

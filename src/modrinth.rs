@@ -12,9 +12,19 @@ const API: &str = "https://api.modrinth.com/v2";
 #[derive(Deserialize, Serialize, Clone)]
 pub struct Hit {
     pub project_id: String,
+    #[serde(default)]
+    pub slug: String,
     pub title: String,
+    #[serde(default)]
+    pub author: String,
     pub description: String,
     pub downloads: u64,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default)]
+    pub gallery: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -48,23 +58,61 @@ struct Dependency {
     dependency_type: String,
 }
 
-/// Recherche des mods compatibles avec la version de Minecraft et le loader.
-pub async fn search(http: &reqwest::Client, query: &str, mc: &str, loader: &str) -> Result<Vec<Hit>> {
-    let facets = json!([
-        ["project_type:mod"],
-        [format!("versions:{mc}")],
-        [format!("categories:{loader}")]
-    ])
-    .to_string();
+/// Recherche des mods compatibles. Sans texte, renvoie les mods les plus téléchargés.
+pub async fn search(
+    http: &reqwest::Client,
+    query: &str,
+    mc: &str,
+    loader: &str,
+    offset: u32,
+    category: Option<&str>,
+) -> Result<Vec<Hit>> {
+    let mut facets = vec![
+        json!(["project_type:mod"]),
+        json!([format!("versions:{mc}")]),
+        json!([format!("categories:{loader}")]),
+    ];
+    if let Some(c) = category {
+        facets.push(json!([format!("categories:{c}")]));
+    }
+    let facets = serde_json::Value::Array(facets).to_string();
+    let offset = offset.to_string();
+    let index = if query.trim().is_empty() { "downloads" } else { "relevance" };
+    let mut params = vec![
+        ("facets", facets.as_str()),
+        ("limit", "30"),
+        ("offset", offset.as_str()),
+        ("index", index),
+    ];
+    if !query.trim().is_empty() {
+        params.push(("query", query.trim()));
+    }
     let resp: SearchResp = http
         .get(format!("{API}/search"))
-        .query(&[("query", query), ("facets", facets.as_str()), ("limit", "20")])
+        .query(&params)
         .send()
         .await?
         .error_for_status()?
         .json()
         .await?;
     Ok(resp.hits)
+}
+
+/// Fiche complète d'un projet : la description (markdown) n'est présente que ici.
+#[derive(Deserialize, Serialize, Default)]
+pub struct Project {
+    #[serde(default)]
+    pub body: String,
+}
+
+pub async fn project(http: &reqwest::Client, id: &str) -> Result<Project> {
+    Ok(http
+        .get(format!("{API}/project/{id}"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
 }
 
 /// Dernière version compatible d'un projet (identifiant ou slug).

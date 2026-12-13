@@ -1,6 +1,7 @@
 mod auth;
 mod cache;
 mod downloader;
+mod forge;
 mod loader;
 mod mods_index;
 mod modrinth;
@@ -48,7 +49,12 @@ enum Cmd {
         #[arg(long)]
         loader_version: Option<String>,
     },
-    /// Gère les mods d'une instance Fabric (recherche et installation via Modrinth)
+    /// Gère les instances
+    Instances {
+        #[command(subcommand)]
+        cmd: InstCmd,
+    },
+    /// Gère les mods d'une instance Fabric ou Quilt (recherche et installation via Modrinth)
     Mods {
         #[command(subcommand)]
         cmd: ModsCmd,
@@ -97,11 +103,30 @@ fn migrate_data_dir() {
 }
 
 #[derive(Subcommand)]
+enum InstCmd {
+    /// Supprime une instance (le cache partagé est conservé)
+    Remove {
+        name: String,
+        /// Confirme la suppression
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum ModsCmd {
     /// Recherche des mods compatibles avec l'instance
     Search {
         instance: String,
+        /// Texte recherché ; vide = mods les plus téléchargés
+        #[arg(default_value = "")]
         query: String,
+        /// Décalage pour charger la page suivante
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+        /// Catégorie Modrinth (ex. optimization, library, adventure)
+        #[arg(long)]
+        category: Option<String>,
         /// Sortie au format JSON (pour l'interface)
         #[arg(long)]
         json: bool,
@@ -118,6 +143,21 @@ enum ModsCmd {
         instance: String,
         #[arg(long)]
         json: bool,
+    },
+    /// Affiche la fiche complète d'un mod (JSON)
+    Info {
+        /// Identifiant ou slug du projet Modrinth
+        project: String,
+    },
+    /// Active un mod désactivé
+    Enable {
+        instance: String,
+        file: String,
+    },
+    /// Désactive un mod sans le supprimer
+    Disable {
+        instance: String,
+        file: String,
     },
     /// Supprime un mod installé
     Remove {
@@ -151,6 +191,17 @@ async fn main() -> Result<()> {
             install(&data, &cache, &version, &name, jobs, &loader, loader_version.as_deref()).await
         }
         Cmd::Mods { cmd } => mods_cmd(&data, cmd).await,
+        Cmd::Instances { cmd } => match cmd {
+            InstCmd::Remove { name, yes } => {
+                if !yes {
+                    bail!("ajoute --yes pour confirmer la suppression");
+                }
+                let root = data.join("instances").join(read_meta(&data, &name)?.name);
+                std::fs::remove_dir_all(&root)?;
+                println!("✓ instance « {name} » supprimée");
+                Ok(())
+            }
+        },
         Cmd::Login => {
             let http = auth::http_client()?;
             let cid = client_id(&data)?;
@@ -207,9 +258,29 @@ fn mods_dir(data: &Path, name: &str) -> PathBuf {
 }
 
 fn require_fabric(meta: &InstanceMeta) -> Result<()> {
-    if meta.loader != "fabric" {
-        bail!("cette instance n'a pas Fabric : crée-la avec --loader fabric");
+    if !matches!(meta.loader.as_str(), "fabric" | "quilt" | "forge" | "neoforge") {
+        bail!("cette instance n'a pas de loader de mods : crée-la avec --loader fabric, quilt, forge ou neoforge");
     }
+    Ok(())
+}
+
+/// Active ou désactive un mod : un mod désactivé est renommé en « .disabled », que le jeu ignore.
+fn toggle_mod(data: &Path, instance: &str, file: &str, enable: bool) -> Result<()> {
+    if file.contains('/') || file.contains("..") {
+        bail!("nom de fichier invalide");
+    }
+    let dir = mods_dir(data, instance);
+    let to = if enable {
+        file.strip_suffix(".disabled").context("ce mod est déjà activé")?.to_string()
+    } else {
+        if file.ends_with(".disabled") {
+            bail!("ce mod est déjà désactivé");
+        }
+        format!("{file}.disabled")
+    };
+    std::fs::rename(dir.join(file), dir.join(&to)).with_context(|| format!("« {file} » introuvable"))?;
+    mods_index::rename(&dir, file, &to)?;
+    println!("✓ {to}");
     Ok(())
 }
 
@@ -220,7 +291,7 @@ fn list_mod_files(dir: &Path) -> Result<Vec<String>> {
     let mut names: Vec<String> = std::fs::read_dir(dir)?
         .filter_map(Result::ok)
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".jar"))
+        .filter(|n| n.ends_with(".jar") || n.ends_with(".jar.disabled"))
         .collect();
     names.sort();
     Ok(names)
@@ -229,10 +300,12 @@ fn list_mod_files(dir: &Path) -> Result<Vec<String>> {
 async fn mods_cmd(data: &Path, cmd: ModsCmd) -> Result<()> {
     let http = auth::http_client()?;
     match cmd {
-        ModsCmd::Search { instance, query, json } => {
+        ModsCmd::Enable { instance, file } => toggle_mod(data, &instance, &file, true)?,
+        ModsCmd::Disable { instance, file } => toggle_mod(data, &instance, &file, false)?,
+        ModsCmd::Search { instance, query, offset, json, category } => {
             let meta = read_meta(data, &instance)?;
             require_fabric(&meta)?;
-            let hits = modrinth::search(&http, &query, &meta.minecraft_version, "fabric").await?;
+            let hits = modrinth::search(&http, &query, &meta.minecraft_version, &meta.loader, offset, category.as_deref()).await?;
             if json {
                 println!("{}", serde_json::to_string(&hits)?);
             } else {
@@ -249,7 +322,7 @@ async fn mods_cmd(data: &Path, cmd: ModsCmd) -> Result<()> {
                     &http,
                     project,
                     &meta.minecraft_version,
-                    "fabric",
+                    &meta.loader,
                     &mods_dir(data, &instance),
                 )
                 .await?;
@@ -270,6 +343,10 @@ async fn mods_cmd(data: &Path, cmd: ModsCmd) -> Result<()> {
                     println!("{n}");
                 }
             }
+        }
+        ModsCmd::Info { project } => {
+            let p = modrinth::project(&http, &project).await?;
+            println!("{}", serde_json::to_string(&p)?);
         }
         ModsCmd::Remove { instance, file } => {
             if file.contains('/') || file.contains("..") {
@@ -294,12 +371,14 @@ async fn fetch_loader(
 ) -> Result<(Vec<loader::FabricLib>, Option<serde_json::Value>, String)> {
     match loader {
         "vanilla" => Ok((vec![], None, String::new())),
-        "fabric" => {
+        "forge" | "neoforge" => Ok((vec![], None, String::new())),
+        "fabric" | "quilt" => {
+            let base = loader::meta_base(loader)?;
             let lv = match wanted {
                 Some(v) => v.to_string(),
-                None => loader::latest_stable(&dl.client, version).await?,
+                None => loader::latest_stable(&dl.client, base, version).await?,
             };
-            let prof = loader::profile(&dl.client, version, &lv).await?;
+            let prof = loader::profile(&dl.client, base, version, &lv).await?;
             let libs = loader::libraries(&dl.client, &prof).await?;
             println!("→ Fabric {lv} : {} bibliothèques", libs.len());
             let jobs: Vec<DownloadJob> = libs
@@ -309,7 +388,7 @@ async fn fetch_loader(
             dl.clone().fetch_all(jobs).await?;
             Ok((libs, Some(prof), lv))
         }
-        other => bail!("loader inconnu « {other} » (vanilla ou fabric)"),
+        other => bail!("loader inconnu « {other} » (vanilla, fabric ou quilt)"),
     }
 }
 
@@ -331,6 +410,10 @@ async fn resolve_auth(data: &Path, account_path: &Path, user: &str, offline: boo
             Ok(auth::Auth::offline(user))
         }
         Some(acc) => {
+            if let Some(s) = auth::cached_session(&acc) {
+                println!("Connecté en tant que {} (session en cache)", s.name);
+                return Ok(auth::Auth::from_session(s));
+            }
             let http = auth::http_client()?;
             let cid = client_id(data)?;
             let session = auth::refresh_session(&http, &acc, account_path, &cid).await?;
@@ -430,7 +513,7 @@ async fn install(
     dl.clone().fetch_all(assets).await?;
 
     // 3b. Loader Fabric : profil et bibliothèques supplémentaires
-    let (fabric_libs, fabric_profile, loader_version_used) =
+    let (fabric_libs, fabric_profile, mut loader_version_used) =
         fetch_loader(&dl, version, loader, loader_version).await?;
 
     // 4. Instance : liens depuis le cache, extraction des natives
@@ -481,6 +564,30 @@ async fn install(
     // Fabric remplace la classe de démarrage et ajoute ses propres arguments
     let mut main_class = vjson.main_class.clone();
     let (mut jvm_args, mut game_args) = (jvm_args, game_args);
+
+    // Forge / NeoForge : installeur officiel, puis profil intégré à l'instance
+    if matches!(loader, "forge" | "neoforge") {
+        let fi = forge::install(
+            &dl.client,
+            cache,
+            &inst.root,
+            version,
+            loader,
+            loader_version,
+            &raw,
+            &vjson.downloads.client.sha1,
+        )
+        .await?;
+        for c in &fi.classpath {
+            if !classpath.contains(c) {
+                classpath.push(c.clone());
+            }
+        }
+        jvm_args.extend(fi.jvm_args);
+        game_args.extend(fi.game_args);
+        main_class = fi.main_class;
+        loader_version_used = fi.version;
+    }
     if let Some(p) = &fabric_profile {
         main_class = p["mainClass"]
             .as_str()

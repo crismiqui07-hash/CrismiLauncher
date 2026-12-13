@@ -30,3 +30,12 @@ pub fn forget(dir: &Path, file: &str) -> Result<()> {
     map.remove(file);
     save(dir, &map)
 }
+
+pub fn rename(dir: &Path, from: &str, to: &str) -> Result<()> {
+    let mut map = load(dir);
+    if let Some(project) = map.remove(from) {
+        map.insert(to.to_string(), project);
+        save(dir, &map)?;
+    }
+    Ok(())
+}
