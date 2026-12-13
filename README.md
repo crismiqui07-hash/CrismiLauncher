@@ -12,26 +12,35 @@ Lanceur Minecraft en Rust, pour Linux. Interface graphique, CLI, connexion Micro
 
 ## Utilisation
 
+Interface : `crismilauncher-gui` (ou l'AppImage). Onglets : Jouer, Mods, Installer, Compte.
+
+Terminal :
+
     crismilauncher list
-    crismilauncher install 26.3 --name survie
-    crismilauncher login                  # connexion au compte Microsoft
-    crismilauncher launch survie          # utilise le compte s'il est connecté
-    crismilauncher launch survie --offline --user Steve
-    crismilauncher logout
+    crismilauncher install 1.21.4 --name survie                     # vanilla
+    crismilauncher install 1.21.4 --name moddé --loader fabric      # Fabric (dernière version stable)
+    crismilauncher mods search moddé sodium
+    crismilauncher mods add moddé sodium lithium                    # plusieurs mods, dépendances obligatoires incluses
+    crismilauncher mods list moddé
+    crismilauncher mods remove moddé sodium-fabric-0.6.0.jar
+    crismilauncher launch moddé --offline --user Steve
 
-## Configurer la connexion Microsoft
+Les mods viennent de Modrinth (API publique). Chaque fichier est vérifié par son SHA-1 avant d'être installé.
+Seules les instances Fabric acceptent les mods.
 
-1. Crée une application Azure (portal.azure.com, « Inscriptions d'applications » → « Nouvelle inscription »).
-   Types de comptes : « Comptes Microsoft personnels uniquement ». Dans « Authentification », active
-   « Autoriser les flux clients publics ».
-2. Copie l'« ID d'application (client) ».
-3. Renseigne-le dans l'interface (champ « Identifiant Azure », puis « Enregistrer ») ou exporte
-   `CRISMILAUNCHER_AZURE_CLIENT_ID`. Le CLI lit la variable d'environnement en priorité, puis config.json.
-4. Demande l'approbation de Mojang : formulaire sur https://aka.ms/mce-reviewappid, avec l'ID client, l'ID de
-   locataire (« Directory (tenant) ID », sur la page de vue d'ensemble), le nom de l'application, l'URL du projet
-   et une description. Les nouvelles applications sont validées manuellement, cela peut prendre plusieurs semaines.
-5. Une fois approuvé, connecte-toi avec le bouton « Se connecter avec Microsoft » ou `crismilauncher login`.
+## Connexion Microsoft
 
+Le lanceur contient l'identifiant d'application officiel de CrismiLauncher : les joueurs n'ont rien à configurer
+ni à créer dans Azure. Il suffit de cliquer sur « Se connecter avec Microsoft » et de saisir le code affiché.
+
+Pour les développeurs :
+
+- **Compiler avec un autre identifiant** : `CRISMILAUNCHER_AZURE_CLIENT_ID=... ./build-appimage.sh`.
+  L'identifiant est intégré au binaire à la compilation.
+- **Changer l'identifiant d'un lanceur déjà compilé** : section « Avancé » de l'interface, ou fichier
+  `config.json`, ou variable d'environnement `CRISMILAUNCHER_AZURE_CLIENT_ID` au lancement.
+
+Pour qu'un identifiant fonctionne, il doit être approuvé par Mojang : formulaire sur https://aka.ms/mce-reviewappid.
 Tant que l'approbation n'est pas accordée, la connexion échoue à l'étape Minecraft avec une erreur 403.
 Le mode hors ligne reste disponible dans ce cas.
 
@@ -47,6 +56,7 @@ Le jeton de rafraîchissement est stocké dans ~/.local/share/crismilauncher/acc
 
 ## Limites actuelles
 
-- Pas de support Fabric, Quilt, Forge ou NeoForge.
+- Fabric uniquement : Quilt, Forge et NeoForge ne sont pas encore supportés.
+- Les mods sont cherchés pour la dernière version compatible ; pas de gestion des mises à jour.
 - Les natives des anciennes versions (format « classifiers ») ne sont pas extraites.
 - Les fichiers sont liés en hardlink : modifier un fichier dans une instance modifie aussi le cache.

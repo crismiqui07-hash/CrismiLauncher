@@ -1,6 +1,9 @@
 mod auth;
 mod cache;
 mod downloader;
+mod loader;
+mod mods_index;
+mod modrinth;
 mod instance;
 mod launch;
 mod mojang;
@@ -38,6 +41,17 @@ enum Cmd {
         /// Nombre de téléchargements simultanés
         #[arg(short, long, default_value_t = 32)]
         jobs: usize,
+        /// Loader : vanilla ou fabric
+        #[arg(long, default_value = "vanilla")]
+        loader: String,
+        /// Version précise du loader (par défaut : dernière stable)
+        #[arg(long)]
+        loader_version: Option<String>,
+    },
+    /// Gère les mods d'une instance Fabric (recherche et installation via Modrinth)
+    Mods {
+        #[command(subcommand)]
+        cmd: ModsCmd,
     },
     /// Connecte un compte Microsoft
     Login,
@@ -82,6 +96,37 @@ fn migrate_data_dir() {
     }
 }
 
+#[derive(Subcommand)]
+enum ModsCmd {
+    /// Recherche des mods compatibles avec l'instance
+    Search {
+        instance: String,
+        query: String,
+        /// Sortie au format JSON (pour l'interface)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Installe un mod et ses dépendances obligatoires
+    Add {
+        instance: String,
+        /// Identifiants ou slugs des projets Modrinth (un ou plusieurs)
+        #[arg(required = true, num_args = 1..)]
+        projects: Vec<String>,
+    },
+    /// Liste les mods installés
+    List {
+        instance: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Supprime un mod installé
+    Remove {
+        instance: String,
+        /// Nom exact du fichier .jar
+        file: String,
+    },
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     migrate_data_dir();
@@ -101,10 +146,11 @@ async fn main() -> Result<()> {
 
     match cli.cmd {
         Cmd::List { all } => list(&cache, all).await,
-        Cmd::Install { version, name, jobs } => {
+        Cmd::Install { version, name, jobs, loader, loader_version } => {
             let name = name.unwrap_or_else(|| version.clone());
-            install(&data, &cache, &version, &name, jobs).await
+            install(&data, &cache, &version, &name, jobs, &loader, loader_version.as_deref()).await
         }
+        Cmd::Mods { cmd } => mods_cmd(&data, cmd).await,
         Cmd::Login => {
             let http = auth::http_client()?;
             let cid = client_id(&data)?;
@@ -129,7 +175,7 @@ async fn main() -> Result<()> {
     }
 }
 
-/// Identifiant Azure : variable d'environnement, sinon config.json (rempli par l'interface).
+/// Identifiant Azure : variable d'environnement (dev), puis config.json (avancé), sinon l'officiel.
 fn client_id(data: &Path) -> Result<String> {
     if let Ok(v) = std::env::var("CRISMILAUNCHER_AZURE_CLIENT_ID") {
         if !v.trim().is_empty() {
@@ -143,7 +189,134 @@ fn client_id(data: &Path) -> Result<String> {
             }
         }
     }
-    bail!("identifiant Azure manquant : renseigne-le dans l'interface ou avec CRISMILAUNCHER_AZURE_CLIENT_ID")
+    Ok(auth::BUILTIN_CLIENT_ID.to_string())
+}
+
+/// Lit instance.json d'une instance, en refusant les noms de dossier dangereux.
+fn read_meta(data: &Path, name: &str) -> Result<InstanceMeta> {
+    if name.is_empty() || name.contains('/') || name.contains("..") {
+        bail!("nom d'instance invalide");
+    }
+    let raw = std::fs::read(data.join("instances").join(name).join("instance.json"))
+        .with_context(|| format!("instance « {name} » introuvable"))?;
+    Ok(serde_json::from_slice(&raw)?)
+}
+
+fn mods_dir(data: &Path, name: &str) -> PathBuf {
+    data.join("instances").join(name).join(".minecraft").join("mods")
+}
+
+fn require_fabric(meta: &InstanceMeta) -> Result<()> {
+    if meta.loader != "fabric" {
+        bail!("cette instance n'a pas Fabric : crée-la avec --loader fabric");
+    }
+    Ok(())
+}
+
+fn list_mod_files(dir: &Path) -> Result<Vec<String>> {
+    if !dir.exists() {
+        return Ok(vec![]);
+    }
+    let mut names: Vec<String> = std::fs::read_dir(dir)?
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".jar"))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+async fn mods_cmd(data: &Path, cmd: ModsCmd) -> Result<()> {
+    let http = auth::http_client()?;
+    match cmd {
+        ModsCmd::Search { instance, query, json } => {
+            let meta = read_meta(data, &instance)?;
+            require_fabric(&meta)?;
+            let hits = modrinth::search(&http, &query, &meta.minecraft_version, "fabric").await?;
+            if json {
+                println!("{}", serde_json::to_string(&hits)?);
+            } else {
+                for h in &hits {
+                    println!("{:<24} {:>10} téléch.  {}", h.title, h.downloads, h.project_id);
+                }
+            }
+        }
+        ModsCmd::Add { instance, projects } => {
+            let meta = read_meta(data, &instance)?;
+            require_fabric(&meta)?;
+            for project in &projects {
+                let installed = modrinth::install_with_deps(
+                    &http,
+                    project,
+                    &meta.minecraft_version,
+                    "fabric",
+                    &mods_dir(data, &instance),
+                )
+                .await?;
+                if installed.is_empty() {
+                    println!("« {project} » : déjà installé");
+                }
+                for f in installed {
+                    println!("✓ {f}");
+                }
+            }
+        }
+        ModsCmd::List { instance, json } => {
+            let names = list_mod_files(&mods_dir(data, &instance))?;
+            if json {
+                println!("{}", serde_json::to_string(&names)?);
+            } else {
+                for n in names {
+                    println!("{n}");
+                }
+            }
+        }
+        ModsCmd::Remove { instance, file } => {
+            if file.contains('/') || file.contains("..") {
+                bail!("nom de fichier invalide");
+            }
+            let dir = mods_dir(data, &instance);
+            std::fs::remove_file(dir.join(&file))
+                .with_context(|| format!("« {file} » introuvable"))?;
+            mods_index::forget(&dir, &file)?;
+            println!("✓ {file} supprimé");
+        }
+    }
+    Ok(())
+}
+
+/// Télécharge le profil Fabric et ses bibliothèques. Ne fait rien pour vanilla.
+async fn fetch_loader(
+    dl: &Arc<Downloader>,
+    version: &str,
+    loader: &str,
+    wanted: Option<&str>,
+) -> Result<(Vec<loader::FabricLib>, Option<serde_json::Value>, String)> {
+    match loader {
+        "vanilla" => Ok((vec![], None, String::new())),
+        "fabric" => {
+            let lv = match wanted {
+                Some(v) => v.to_string(),
+                None => loader::latest_stable(&dl.client, version).await?,
+            };
+            let prof = loader::profile(&dl.client, version, &lv).await?;
+            let libs = loader::libraries(&dl.client, &prof).await?;
+            println!("→ Fabric {lv} : {} bibliothèques", libs.len());
+            let jobs: Vec<DownloadJob> = libs
+                .iter()
+                .map(|l| DownloadJob::new(&l.url, &l.sha1, &l.path))
+                .collect();
+            dl.clone().fetch_all(jobs).await?;
+            Ok((libs, Some(prof), lv))
+        }
+        other => bail!("loader inconnu « {other} » (vanilla ou fabric)"),
+    }
+}
+
+/// Arguments JVM ou de jeu d'un profil moderne (JSON avec règles).
+fn json_args(p: &serde_json::Value, key: &str) -> Vec<String> {
+    let values: &[serde_json::Value] = p["arguments"][key].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    mojang::flatten_args(values)
 }
 
 /// Choisit l'identité : compte Microsoft si connecté, sinon pseudo hors ligne.
@@ -176,7 +349,15 @@ async fn list(cache: &Cache, all: bool) -> Result<()> {
     Ok(())
 }
 
-async fn install(data: &Path, cache: &Cache, version: &str, name: &str, jobs: usize) -> Result<()> {
+async fn install(
+    data: &Path,
+    cache: &Cache,
+    version: &str,
+    name: &str,
+    jobs: usize,
+    loader: &str,
+    loader_version: Option<&str>,
+) -> Result<()> {
     // Accepte « 26.3 » comme « 26.3   release » (copie d'une ligne de `list`)
     let version = version
         .split_whitespace()
@@ -248,6 +429,10 @@ async fn install(data: &Path, cache: &Cache, version: &str, name: &str, jobs: us
     println!("→ {} assets", assets.len());
     dl.clone().fetch_all(assets).await?;
 
+    // 3b. Loader Fabric : profil et bibliothèques supplémentaires
+    let (fabric_libs, fabric_profile, loader_version_used) =
+        fetch_loader(&dl, version, loader, loader_version).await?;
+
     // 4. Instance : liens depuis le cache, extraction des natives
     let inst = Instance::create(&data.join("instances"), name)?;
     inst.link(cache, &vjson.downloads.client.sha1, Path::new("client.jar"))?;
@@ -266,6 +451,13 @@ async fn install(data: &Path, cache: &Cache, version: &str, name: &str, jobs: us
         }
     }
     println!("→ {natives_count} jar(s) natif(s) Linux");
+
+    for lib in &fabric_libs {
+        let rel = Path::new("libraries").join(&lib.path);
+        inst.link(cache, &lib.sha1, &rel)?;
+        classpath.push(rel.to_string_lossy().into_owned());
+    }
+    std::fs::create_dir_all(inst.root.join(".minecraft").join("mods"))?;
 
     // Arguments : format moderne, ou ancien format avec une chaîne unique
     let (jvm_args, game_args) = match &vjson.arguments {
@@ -286,18 +478,32 @@ async fn install(data: &Path, cache: &Cache, version: &str, name: &str, jobs: us
         ),
     };
 
+    // Fabric remplace la classe de démarrage et ajoute ses propres arguments
+    let mut main_class = vjson.main_class.clone();
+    let (mut jvm_args, mut game_args) = (jvm_args, game_args);
+    if let Some(p) = &fabric_profile {
+        main_class = p["mainClass"]
+            .as_str()
+            .context("profil Fabric sans mainClass")?
+            .to_string();
+        jvm_args.extend(json_args(p, "jvm"));
+        game_args.extend(json_args(p, "game"));
+    }
+
     inst.write_meta(&InstanceMeta {
         name: name.to_string(),
         minecraft_version: version.to_string(),
-        main_class: vjson.main_class,
+        main_class,
         asset_index: vjson.asset_index.id,
         assets_dir: cache.root().display().to_string(),
         classpath,
         jvm_args,
         game_args,
+        loader: loader.to_string(),
+        loader_version: loader_version_used,
     })?;
 
-    println!("✓ Instance « {name} » prête : {}", inst.root.display());
+    println!("✓ Instance « {name} » prête ({loader}) : {}", inst.root.display());
     println!("  Lancer : crismilauncher launch {name}");
     Ok(())
 }

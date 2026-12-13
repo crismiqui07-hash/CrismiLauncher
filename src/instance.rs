@@ -18,6 +18,11 @@ pub struct InstanceMeta {
     /// Arguments JVM et de jeu avec placeholders ${...}, substitués au lancement
     pub jvm_args: Vec<String>,
     pub game_args: Vec<String>,
+    /// « vanilla » (vide accepté) ou « fabric »
+    #[serde(default)]
+    pub loader: String,
+    #[serde(default)]
+    pub loader_version: String,
 }
 
 pub struct Instance {

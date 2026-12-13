@@ -9,6 +9,13 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+/// Identifiant d'application officiel de CrismiLauncher, approuvé par Mojang.
+/// Peut être remplacé à la compilation avec la variable CRISMILAUNCHER_AZURE_CLIENT_ID.
+pub const BUILTIN_CLIENT_ID: &str = match option_env!("CRISMILAUNCHER_AZURE_CLIENT_ID") {
+    Some(v) => v,
+    None => "ea7cb9bf-1778-4cb2-aa12-de943a644322",
+};
+
 const TENANT: &str = "consumers";
 const SCOPE: &str = "XboxLive.signin offline_access";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
