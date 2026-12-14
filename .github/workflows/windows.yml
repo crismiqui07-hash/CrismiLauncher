@@ -1,0 +1,34 @@
+# Compile CrismiLauncher pour Windows sur une machine Windows de GitHub.
+# Se lance à la main (onglet Actions → Build Windows → Run workflow) ou à chaque tag v*.
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Compiler en release
+        run: cargo build --release --bins
+
+      - name: Préparer le dossier de livraison
+        run: |
+          mkdir dist
+          copy target\release\crismilauncher-gui.exe dist\
+          copy target\release\crismilauncher.exe dist\
+          copy README.md dist\
+
+      - name: Publier l'archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: CrismiLauncher-windows
+          path: dist/

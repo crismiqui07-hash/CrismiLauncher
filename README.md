@@ -60,3 +60,9 @@ Le jeton de rafraîchissement est stocké dans ~/.local/share/crismilauncher/acc
 - Les mods sont cherchés pour la dernière version compatible ; pas de gestion des mises à jour.
 - Les natives des anciennes versions (format « classifiers ») ne sont pas extraites.
 - Les fichiers sont liés en hardlink : modifier un fichier dans une instance modifie aussi le cache.
+
+## CurseForge
+
+CurseForge demande une clé d'API gratuite : crée-la sur https://console.curseforge.com, puis colle-la dans
+Paramètres → CurseForge (ou exporte `CRISMILAUNCHER_CURSEFORGE_KEY`). Certains auteurs interdisent le
+téléchargement par l'API : le lanceur l'indique alors, et le mod doit être téléchargé sur CurseForge.

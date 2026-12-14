@@ -4,7 +4,7 @@ use crate::cache::sha1_bytes;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::path::Path;
 
 const API: &str = "https://api.modrinth.com/v2";
@@ -131,52 +131,83 @@ async fn best_version(http: &reqwest::Client, project: &str, mc: &str, loader: &
     Ok(versions.into_iter().next())
 }
 
-/// Installe un mod et ses dépendances obligatoires. Retourne les fichiers ajoutés.
-pub async fn install_with_deps(
+const MAX_PARALLEL: usize = 8;
+
+/// Installe plusieurs mods et leurs dépendances obligatoires.
+/// Chaque niveau de dépendances est résolu et téléchargé en parallèle, avec vérification SHA-1.
+pub async fn install_many(
     http: &reqwest::Client,
-    root_project: &str,
+    roots: &[String],
     mc: &str,
     loader: &str,
     mods_dir: &Path,
 ) -> Result<Vec<String>> {
+    use futures::stream::{self, StreamExt};
     std::fs::create_dir_all(mods_dir)?;
-    let mut queue = VecDeque::from([root_project.to_string()]);
     let mut seen: HashSet<String> = HashSet::new();
-    let mut installed = Vec::new();
+    let mut level: Vec<String> = roots.to_vec();
+    let mut installed: Vec<String> = Vec::new();
 
-    while let Some(project) = queue.pop_front() {
-        if !seen.insert(project.clone()) {
-            continue;
-        }
-        let version = best_version(http, &project, mc, loader)
-            .await?
-            .ok_or_else(|| anyhow!("aucune version de « {project} » pour Minecraft {mc} ({loader})"))?;
-        let file = version
-            .files
-            .iter()
-            .find(|f| f.primary)
-            .or(version.files.first())
-            .ok_or_else(|| anyhow!("aucun fichier pour « {project} »"))?;
+    while !level.is_empty() {
+        level.retain(|p| seen.insert(p.clone()));
 
-        if file.filename.contains('/') || file.filename.contains("..") {
-            bail!("nom de fichier refusé : {}", file.filename);
-        }
-        let dest = mods_dir.join(&file.filename);
-        if !dest.exists() {
-            let bytes = http.get(&file.url).send().await?.error_for_status()?.bytes().await?;
-            if sha1_bytes(&bytes) != file.hashes.sha1 {
-                bail!("hash invalide pour {} : téléchargement refusé", file.filename);
+        // 1. Version compatible de chaque projet du niveau, en parallèle
+        let resolved: Vec<(String, Result<Option<Version>>)> = stream::iter(level.clone())
+            .map(|p| async move {
+                let v = best_version(http, &p, mc, loader).await;
+                (p, v)
+            })
+            .buffer_unordered(MAX_PARALLEL)
+            .collect()
+            .await;
+
+        // 2. Fichiers à télécharger et dépendances du niveau suivant
+        let mut jobs: Vec<(String, VersionFile)> = Vec::new();
+        let mut next: Vec<String> = Vec::new();
+        for (project, version) in resolved {
+            let version = version?
+                .ok_or_else(|| anyhow!("aucune version de « {project} » pour Minecraft {mc} ({loader})"))?;
+            let file = version
+                .files
+                .iter()
+                .find(|f| f.primary)
+                .or(version.files.first())
+                .cloned()
+                .ok_or_else(|| anyhow!("aucun fichier pour « {project} »"))?;
+            if file.filename.contains('/') || file.filename.contains("..") {
+                bail!("nom de fichier refusé : {}", file.filename);
             }
-            std::fs::write(&dest, &bytes)?;
-            crate::mods_index::record(mods_dir, &file.filename, &version.project_id)?;
-            installed.push(file.filename.clone());
-        }
-
-        for dep in version.dependencies.iter().filter(|d| d.dependency_type == "required") {
-            if let Some(pid) = &dep.project_id {
-                queue.push_back(pid.clone());
+            for dep in version.dependencies.iter().filter(|d| d.dependency_type == "required") {
+                if let Some(pid) = &dep.project_id {
+                    next.push(pid.clone());
+                }
+            }
+            if !mods_dir.join(&file.filename).exists() {
+                jobs.push((version.project_id.clone(), file));
             }
         }
+
+        // 3. Téléchargements en parallèle, chaque fichier vérifié par SHA-1
+        let downloads: Vec<Result<(String, String)>> = stream::iter(jobs)
+            .map(|(pid, file)| async move {
+                let bytes = http.get(&file.url).send().await?.error_for_status()?.bytes().await?;
+                if sha1_bytes(&bytes) != file.hashes.sha1 {
+                    bail!("hash invalide pour {} : téléchargement refusé", file.filename);
+                }
+                std::fs::write(mods_dir.join(&file.filename), &bytes)?;
+                Ok((pid, file.filename.clone()))
+            })
+            .buffer_unordered(MAX_PARALLEL)
+            .collect()
+            .await;
+
+        // 4. Index mis à jour après les téléchargements, dans l'ordre
+        for d in downloads {
+            let (pid, filename) = d?;
+            crate::mods_index::record(mods_dir, &filename, &pid)?;
+            installed.push(filename);
+        }
+        level = next;
     }
     Ok(installed)
 }

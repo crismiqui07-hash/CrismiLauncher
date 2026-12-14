@@ -1,5 +1,6 @@
 mod auth;
 mod cache;
+mod curseforge;
 mod downloader;
 mod forge;
 mod loader;
@@ -48,6 +49,9 @@ enum Cmd {
         /// Version précise du loader (par défaut : dernière stable)
         #[arg(long)]
         loader_version: Option<String>,
+        /// Pseudo de l'instance
+        #[arg(long)]
+        username: Option<String>,
     },
     /// Gère les instances
     Instances {
@@ -67,15 +71,15 @@ enum Cmd {
     Launch {
         /// Nom de l'instance
         name: String,
-        /// Pseudo hors ligne (ignoré si un compte Microsoft est connecté)
-        #[arg(short, long, default_value = "Player")]
-        user: String,
-        /// Mémoire maximale allouée à la JVM
-        #[arg(short, long, default_value = "2G")]
-        memory: String,
-        /// Exécutable Java (Java 21 requis pour les versions récentes)
-        #[arg(long, default_value = "java")]
-        java: String,
+        /// Pseudo hors ligne (sinon : réglage de l'instance, puis global, puis « Player »)
+        #[arg(short, long)]
+        user: Option<String>,
+        /// Mémoire maximale (sinon : instance, puis global, puis 2G)
+        #[arg(short, long)]
+        memory: Option<String>,
+        /// Exécutable Java (sinon : instance, puis global, puis « java »)
+        #[arg(long)]
+        java: Option<String>,
         /// Forcer le mode hors ligne même si un compte est connecté
         #[arg(long)]
         offline: bool,
@@ -104,6 +108,23 @@ fn migrate_data_dir() {
 
 #[derive(Subcommand)]
 enum InstCmd {
+    /// Modifie les réglages d'une instance (une valeur vide remet la valeur globale)
+    Set {
+        name: String,
+        #[arg(long)]
+        username: Option<String>,
+        #[arg(long)]
+        memory: Option<String>,
+        #[arg(long)]
+        java: Option<String>,
+        #[arg(long)]
+        jvm_args: Option<String>,
+        #[arg(long)]
+        notes: Option<String>,
+        /// Image copiée comme icône de l'instance (png, jpg, webp)
+        #[arg(long)]
+        icon: Option<PathBuf>,
+    },
     /// Supprime une instance (le cache partagé est conservé)
     Remove {
         name: String,
@@ -127,6 +148,9 @@ enum ModsCmd {
         /// Catégorie Modrinth (ex. optimization, library, adventure)
         #[arg(long)]
         category: Option<String>,
+        /// Source : modrinth ou curseforge
+        #[arg(long, default_value = "modrinth")]
+        source: String,
         /// Sortie au format JSON (pour l'interface)
         #[arg(long)]
         json: bool,
@@ -186,12 +210,54 @@ async fn main() -> Result<()> {
 
     match cli.cmd {
         Cmd::List { all } => list(&cache, all).await,
-        Cmd::Install { version, name, jobs, loader, loader_version } => {
+        Cmd::Install { version, name, jobs, loader, loader_version, username } => {
             let name = name.unwrap_or_else(|| version.clone());
-            install(&data, &cache, &version, &name, jobs, &loader, loader_version.as_deref()).await
+            install(&data, &cache, &version, &name, jobs, &loader, loader_version.as_deref()).await?;
+            let mut v: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(data.join("instances").join(&name).join("instance.json"))?)?;
+            if let Some(u) = username.and_then(|u| non_empty(&u)) {
+                v["username"] = u.into();
+            }
+            std::fs::write(
+                data.join("instances").join(&name).join("instance.json"),
+                serde_json::to_vec_pretty(&v)?,
+            )?;
+            Ok(())
         }
         Cmd::Mods { cmd } => mods_cmd(&data, cmd).await,
         Cmd::Instances { cmd } => match cmd {
+            InstCmd::Set { name, username, memory, java, jvm_args, notes, icon } => {
+                let dir = data.join("instances").join(read_meta(&data, &name)?.name);
+                let path = dir.join("instance.json");
+                let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+                if let Some(u) = username {
+                    v["username"] = u.trim().into();
+                }
+                if let Some(m) = memory {
+                    v["memory"] = m.trim().into();
+                }
+                if let Some(j) = java {
+                    v["java"] = j.trim().into();
+                }
+                if let Some(a) = jvm_args {
+                    v["extra_jvm_args"] = a.trim().into();
+                }
+                if let Some(n) = notes {
+                    v["notes"] = n.into();
+                }
+                if let Some(icon) = icon {
+                    let ext = icon.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+                    if !["png", "jpg", "jpeg", "webp"].contains(&ext.as_str()) {
+                        bail!("l'icône doit être une image png, jpg ou webp");
+                    }
+                    let file = format!("icon.{ext}");
+                    std::fs::copy(&icon, dir.join(&file))?;
+                    v["icon"] = file.into();
+                }
+                std::fs::write(&path, serde_json::to_vec_pretty(&v)?)?;
+                println!("✓ instance « {name} » mise à jour");
+                Ok(())
+            }
             InstCmd::Remove { name, yes } => {
                 if !yes {
                     bail!("ajoute --yes pour confirmer la suppression");
@@ -220,6 +286,14 @@ async fn main() -> Result<()> {
             let raw = std::fs::read(root.join("instance.json"))
                 .with_context(|| format!("instance « {name} » introuvable"))?;
             let meta: InstanceMeta = serde_json::from_slice(&raw)?;
+            let pick = |cli: Option<String>, inst: &str, key: &str, default: &str| {
+                cli.or_else(|| non_empty(inst))
+                    .or_else(|| global_setting(&data, key))
+                    .unwrap_or_else(|| default.to_string())
+            };
+            let user = pick(user, &meta.username, "username", "Player");
+            let memory = pick(memory, &meta.memory, "memory", "2G");
+            let java = pick(java, &meta.java, "java", "java");
             let identity = resolve_auth(&data, &account_path, &user, offline).await?;
             launch::launch(&root, &meta, &java, &memory, &identity)
         }
@@ -251,6 +325,35 @@ fn read_meta(data: &Path, name: &str) -> Result<InstanceMeta> {
     let raw = std::fs::read(data.join("instances").join(name).join("instance.json"))
         .with_context(|| format!("instance « {name} » introuvable"))?;
     Ok(serde_json::from_slice(&raw)?)
+}
+
+fn non_empty(s: &str) -> Option<String> {
+    let t = s.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
+/// Réglage global enregistré par l'interface dans config.json.
+fn global_setting(data: &Path, key: &str) -> Option<String> {
+    let raw = std::fs::read(data.join("config.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    v[key].as_str().and_then(non_empty)
+}
+
+/// Clé d'API CurseForge : variable d'environnement, sinon config.json (rempli dans Paramètres).
+fn cf_key(data: &Path) -> Result<String> {
+    if let Ok(v) = std::env::var("CRISMILAUNCHER_CURSEFORGE_KEY") {
+        if !v.trim().is_empty() {
+            return Ok(v.trim().to_string());
+        }
+    }
+    if let Ok(raw) = std::fs::read(data.join("config.json")) {
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) {
+            if let Some(k) = v["curseforge_key"].as_str().filter(|s| !s.trim().is_empty()) {
+                return Ok(k.trim().to_string());
+            }
+        }
+    }
+    bail!("clé CurseForge manquante : ajoute-la dans Paramètres (ou la variable CRISMILAUNCHER_CURSEFORGE_KEY)")
 }
 
 fn mods_dir(data: &Path, name: &str) -> PathBuf {
@@ -302,10 +405,14 @@ async fn mods_cmd(data: &Path, cmd: ModsCmd) -> Result<()> {
     match cmd {
         ModsCmd::Enable { instance, file } => toggle_mod(data, &instance, &file, true)?,
         ModsCmd::Disable { instance, file } => toggle_mod(data, &instance, &file, false)?,
-        ModsCmd::Search { instance, query, offset, json, category } => {
+        ModsCmd::Search { instance, query, offset, json, category, source } => {
             let meta = read_meta(data, &instance)?;
             require_fabric(&meta)?;
-            let hits = modrinth::search(&http, &query, &meta.minecraft_version, &meta.loader, offset, category.as_deref()).await?;
+            let hits = if source == "curseforge" {
+                curseforge::search(&http, &cf_key(data)?, &query, &meta.minecraft_version, &meta.loader, offset).await?
+            } else {
+                modrinth::search(&http, &query, &meta.minecraft_version, &meta.loader, offset, category.as_deref()).await?
+            };
             if json {
                 println!("{}", serde_json::to_string(&hits)?);
             } else {
@@ -317,21 +424,20 @@ async fn mods_cmd(data: &Path, cmd: ModsCmd) -> Result<()> {
         ModsCmd::Add { instance, projects } => {
             let meta = read_meta(data, &instance)?;
             require_fabric(&meta)?;
-            for project in &projects {
-                let installed = modrinth::install_with_deps(
-                    &http,
-                    project,
-                    &meta.minecraft_version,
-                    &meta.loader,
-                    &mods_dir(data, &instance),
-                )
-                .await?;
-                if installed.is_empty() {
-                    println!("« {project} » : déjà installé");
-                }
-                for f in installed {
-                    println!("✓ {f}");
-                }
+            let dir = mods_dir(data, &instance);
+            let (cf, mr): (Vec<String>, Vec<String>) = projects.into_iter().partition(|p| p.starts_with("cf:"));
+            let mut done = Vec::new();
+            if !mr.is_empty() {
+                done.extend(modrinth::install_many(&http, &mr, &meta.minecraft_version, &meta.loader, &dir).await?);
+            }
+            if !cf.is_empty() {
+                done.extend(curseforge::install(&http, &cf_key(data)?, &meta.minecraft_version, &meta.loader, &cf, &dir).await?);
+            }
+            if done.is_empty() {
+                println!("Déjà installé");
+            }
+            for f in done {
+                println!("✓ {f}");
             }
         }
         ModsCmd::List { instance, json } => {
@@ -345,8 +451,11 @@ async fn mods_cmd(data: &Path, cmd: ModsCmd) -> Result<()> {
             }
         }
         ModsCmd::Info { project } => {
-            let p = modrinth::project(&http, &project).await?;
-            println!("{}", serde_json::to_string(&p)?);
+            let body = match project.strip_prefix("cf:") {
+                Some(id) => curseforge::description(&http, &cf_key(data)?, id).await?,
+                None => modrinth::project(&http, &project).await?.body,
+            };
+            println!("{}", serde_json::json!({ "body": body }));
         }
         ModsCmd::Remove { instance, file } => {
             if file.contains('/') || file.contains("..") {
@@ -526,7 +635,7 @@ async fn install(
         let path = lib.path.as_deref().ok_or_else(|| anyhow!("bibliothèque sans chemin"))?;
         let rel = Path::new("libraries").join(path);
         let dst = inst.link(cache, &lib.sha1, &rel)?;
-        if lib_name.ends_with(":natives-linux") {
+        if lib_name.ends_with(&format!(":natives-{}", mojang::os_name())) {
             extract_natives(&dst, &inst.root.join("natives"))?;
             natives_count += 1;
         } else {
@@ -608,6 +717,12 @@ async fn install(
         game_args,
         loader: loader.to_string(),
         loader_version: loader_version_used,
+        username: String::new(),
+        memory: String::new(),
+        java: String::new(),
+        extra_jvm_args: String::new(),
+        notes: String::new(),
+        icon: String::new(),
     })?;
 
     println!("✓ Instance « {name} » prête ({loader}) : {}", inst.root.display());

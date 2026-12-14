@@ -102,7 +102,16 @@ pub async fn fetch_manifest(client: &reqwest::Client) -> Result<Manifest> {
     Ok(client.get(MANIFEST_URL).send().await?.error_for_status()?.json().await?)
 }
 
-/// Évalue les règles pour Linux x86_64. Les règles liées à une fonctionnalité
+/// Nom du système pour les règles et les natives Mojang.
+pub fn os_name() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+/// Évalue les règles pour le système courant. Les règles liées à une fonctionnalité
 /// (démo, résolution personnalisée...) ne sont jamais activées.
 pub fn rules_allow_linux(rules: &[Rule]) -> bool {
     if rules.is_empty() {
@@ -114,7 +123,7 @@ pub fn rules_allow_linux(rules: &[Rule]) -> bool {
             && match &rule.os {
                 None => true,
                 Some(os) => {
-                    os.arch.is_none() && os.name.as_deref().map_or(true, |n| n == "linux")
+                    os.arch.is_none() && os.name.as_deref().map_or(true, |n| n == os_name())
                 }
             };
         if applies {

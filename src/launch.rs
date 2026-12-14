@@ -36,19 +36,20 @@ pub fn launch(root: &Path, meta: &InstanceMeta, java: &str, memory: &str, auth: 
     ensure_natives(&lib_dir, &natives)?;
     let natives_str = natives.display().to_string();
 
+    let sep = if cfg!(windows) { ";" } else { ":" };
     let classpath = meta
         .classpath
         .iter()
         .map(|p| root.join(p).display().to_string())
         .collect::<Vec<_>>()
-        .join(":");
+        .join(sep);
 
     let vars: HashMap<&str, String> = HashMap::from([
         ("natives_directory", natives_str.clone()),
         ("launcher_name", "CrismiLauncher".to_string()),
         ("launcher_version", env!("CARGO_PKG_VERSION").to_string()),
         ("classpath", classpath),
-        ("classpath_separator", ":".to_string()),
+        ("classpath_separator", sep.to_string()),
         ("library_directory", lib_dir.display().to_string()),
         ("version_name", meta.minecraft_version.clone()),
         ("version_type", "release".to_string()),
@@ -71,6 +72,7 @@ pub fn launch(root: &Path, meta: &InstanceMeta, java: &str, memory: &str, auth: 
         .arg(format!("-Xms{memory}"))
         .arg(format!("-Xmx{memory}"))
         .args(TUNING)
+        .args(meta.extra_jvm_args.split_whitespace())
         .arg(format!("-Djava.library.path={natives_str}"))
         .arg(format!("-Dorg.lwjgl.librarypath={natives_str}"))
         .args(
@@ -98,7 +100,10 @@ fn ensure_natives(lib_dir: &Path, natives: &Path) -> Result<()> {
     std::fs::create_dir_all(natives)?;
     let has_so = std::fs::read_dir(natives)?
         .filter_map(Result::ok)
-        .any(|e| e.file_name().to_string_lossy().ends_with(".so"));
+        .any(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.ends_with(".so") || n.ends_with(".dll")
+        });
     if has_so {
         return Ok(());
     }
@@ -125,7 +130,7 @@ fn collect_natives_jars(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .ok_or_else(|| anyhow!("nom de fichier invalide"))?;
-            if name.ends_with("-natives-linux.jar") {
+            if name.ends_with(&format!("-natives-{}.jar", crate::mojang::os_name())) {
                 out.push(path);
             }
         }

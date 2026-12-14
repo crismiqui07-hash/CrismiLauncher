@@ -23,6 +23,20 @@ pub struct InstanceMeta {
     pub loader: String,
     #[serde(default)]
     pub loader_version: String,
+    /// Réglages personnalisés de l'instance (vides = valeurs globales)
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub memory: String,
+    #[serde(default)]
+    pub java: String,
+    #[serde(default)]
+    pub extra_jvm_args: String,
+    #[serde(default)]
+    pub notes: String,
+    /// Icône copiée dans le dossier de l'instance
+    #[serde(default)]
+    pub icon: String,
 }
 
 pub struct Instance {
@@ -70,7 +84,7 @@ pub fn extract_natives(jar: &Path, dest: &Path) -> Result<()> {
             continue;
         }
         let name = entry.name().to_string();
-        if name.starts_with("META-INF") || !name.ends_with(".so") {
+        if name.starts_with("META-INF") || !(name.ends_with(".so") || name.ends_with(".dll")) {
             continue;
         }
         let file_name = Path::new(&name)

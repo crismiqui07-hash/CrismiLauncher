@@ -1,11 +1,11 @@
 //! Interface graphique de CrismiLauncher. Elle pilote le CLI en sous-processus.
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Shape, Stroke};
+use std::f32::consts::TAU;
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -34,6 +34,9 @@ const CATEGORIES: [(&str, Option<&str>); 8] = [
     ("Utilitaires", Some("utility")),
 ];
 const PAGE: u32 = 30;
+/// Sources de mods : Modrinth (sans clé) et CurseForge (clé d'API requise).
+const SOURCES: [&str; 2] = ["modrinth", "curseforge"];
+const SOURCE_LABELS: [&str; 2] = ["Modrinth", "CurseForge"];
 /// Fonds d'écran proposés (le n°0 désactive le fond).
 const BG_NAMES: [&str; 9] = [
     "Aucun",
@@ -161,6 +164,7 @@ struct ModHit {
 
 #[derive(Clone)]
 struct InstanceInfo {
+    icon: String,
     name: String,
     version: String,
     loader: String,
@@ -185,6 +189,16 @@ impl InstanceInfo {
 }
 
 /// Onglets d'une instance sélectionnée.
+#[derive(Clone, Default)]
+struct InstEdit {
+    username: String,
+    memory: String,
+    java: String,
+    extra: String,
+    notes: String,
+    icon: String,
+}
+
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Play,
@@ -249,13 +263,22 @@ struct App {
     md_cache: CommonMarkCache,
     client_id: String,
     background: usize,
+    source: usize,
+    cf_key: String,
+    cf_id: String,
+    install_user: String,
+    edit: InstEdit,
+    edit_for: Option<String>,
+    icons: HashMap<String, egui::TextureHandle>,
+    icon_checked: HashSet<String>,
     dark: bool,
     theme_applied: bool,
     mod_version: Arc<AtomicUsize>,
     mod_seen: usize,
     mod_cache: Arc<SearchResult>,
-    bg_loaded: bool,
-    bg_textures: Vec<Option<(egui::TextureHandle, [f32; 2])>>,
+    bg_index: Option<usize>,
+    last_size: Option<(i32, i32)>,
+    bg_current: Option<(egui::TextureHandle, [f32; 2])>,
     account: Option<String>,
     login_active: bool,
     login_status: Option<(bool, String)>,
@@ -280,16 +303,26 @@ impl App {
         let versions: Shared<Vec<String>> = Arc::new(Mutex::new(Vec::new()));
         fetch_versions(cli.clone(), versions.clone(), false);
 
+        let g_data = data.clone();
         let mut app = App {
             client_id: read_client_id(&data).unwrap_or_default(),
             background: read_background(&data).unwrap_or(0),
+            source: 0,
+            cf_id: String::new(),
+            install_user: read_global(&g_data, "username").unwrap_or_else(|| "Player".into()),
+            edit: InstEdit::default(),
+            edit_for: None,
+            icons: HashMap::new(),
+            icon_checked: HashSet::new(),
+            cf_key: read_cf_key(&data).unwrap_or_default(),
             dark: read_dark(&data),
             theme_applied: false,
             mod_version: Arc::new(AtomicUsize::new(0)),
             mod_seen: 0,
             mod_cache: Arc::new(None),
-            bg_loaded: false,
-            bg_textures: Vec::new(),
+            bg_index: None,
+            last_size: None,
+            bg_current: None,
             data,
             cli,
             versions,
@@ -303,9 +336,9 @@ impl App {
             install_version: String::new(),
             install_name: String::new(),
             install_loader: 1,
-            username: "Player".into(),
-            memory: "2G".into(),
-            java: "java".into(),
+            username: read_global(&g_data, "username").unwrap_or_else(|| "Player".into()),
+            memory: read_global(&g_data, "memory").unwrap_or_else(|| "2G".into()),
+            java: read_global(&g_data, "java").unwrap_or_else(|| "java".into()),
             offline: false,
             confirm_delete: false,
             mods_query: String::new(),
@@ -346,6 +379,46 @@ impl App {
             }
         }
         self.refresh_mods();
+    }
+
+    /// Charge les réglages de l'instance sélectionnée dans le formulaire.
+    fn load_edit(&mut self) {
+        let Some(inst) = self.selected_info() else {
+            self.edit_for = None;
+            return;
+        };
+        let path = self.data.join("instances").join(&inst.name).join("instance.json");
+        let v: serde_json::Value = std::fs::read(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or(serde_json::Value::Null);
+        let get = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        self.edit = InstEdit {
+            username: get("username"),
+            memory: get("memory"),
+            java: get("java"),
+            extra: get("extra_jvm_args"),
+            notes: get("notes"),
+            icon: String::new(),
+        };
+        self.edit_for = Some(inst.name.clone());
+    }
+
+    /// Icône de l'instance, chargée une seule fois depuis son dossier.
+    fn instance_icon(&mut self, ctx: &egui::Context, inst: &InstanceInfo) -> Option<egui::TextureHandle> {
+        if let Some(t) = self.icons.get(&inst.name) {
+            return Some(t.clone());
+        }
+        if inst.icon.is_empty() || !self.icon_checked.insert(inst.name.clone()) {
+            return None;
+        }
+        let bytes = std::fs::read(self.data.join("instances").join(&inst.name).join(&inst.icon)).ok()?;
+        let img = image::load_from_memory(&bytes).ok()?.thumbnail(64, 64).to_rgba8();
+        let size = [img.width() as usize, img.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+        let tex = ctx.load_texture(format!("icon-{}", inst.name), color, egui::TextureOptions::LINEAR);
+        self.icons.insert(inst.name.clone(), tex.clone());
+        Some(tex)
     }
 
     fn selected_info(&self) -> Option<InstanceInfo> {
@@ -392,6 +465,10 @@ impl App {
             "azure_client_id": id,
             "background": self.background,
             "dark": self.dark,
+            "curseforge_key": self.cf_key.trim(),
+            "username": self.username.trim(),
+            "memory": self.memory.trim(),
+            "java": self.java.trim(),
         })
         .to_string();
         match std::fs::create_dir_all(&self.data)
@@ -402,14 +479,24 @@ impl App {
         }
     }
 
+    /// Image d'icône (petite). Demandée une seule fois, reçue plus tard.
     fn texture(&mut self, url: Option<&str>) -> Option<egui::TextureHandle> {
-        let url = url?;
+        self.texture_max(url?, 256)
+    }
+
+    /// Image à la taille voulue : 256 px pour les icônes, 800 px pour la galerie.
+    fn texture_max(&mut self, url: &str, max: u32) -> Option<egui::TextureHandle> {
+        // Cache borné : au-delà, on vide tout et les images se rechargent à la demande
+        if self.images.len() > 160 {
+            self.images.clear();
+            self.image_requested.clear();
+        }
         if let Some(t) = self.images.get(url) {
             return Some(t.clone());
         }
         if self.image_requested.insert(url.to_string()) {
             self.image_pending += 1;
-            fetch_image(url.to_string(), self.image_queue.clone());
+            fetch_image(url.to_string(), max, self.image_queue.clone());
         }
         None
     }
@@ -433,30 +520,39 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.edit_for != self.selected {
+            self.load_edit();
+        }
+        // Diagnostic : note dans le journal chaque changement de taille de la fenêtre
+        let size = ctx.screen_rect().size();
+        let key = (size.x as i32, size.y as i32);
+        if self.last_size != Some(key) {
+            if self.last_size.is_some() {
+                push(&self.log, format!("[diag] taille de la fenêtre : {}x{}", key.0, key.1));
+            }
+            self.last_size = Some(key);
+        }
         // Thème appliqué uniquement quand il change
         if self.theme_applied != self.dark {
             ctx.set_visuals(if self.dark { egui::Visuals::dark() } else { egui::Visuals::light() });
             self.theme_applied = self.dark;
         }
         let dark = self.dark;
-        // Fonds d'écran : décodés une seule fois
-        if !self.bg_loaded {
-            self.bg_loaded = true;
-            self.bg_textures = (0..BG_NAMES.len())
-                .map(|i| background_bytes(i).and_then(|b| decode_background(ctx, i, b)))
-                .collect();
+        // Fond d'écran : seul le fond choisi est décodé et gardé en mémoire
+        if self.bg_index != Some(self.background) {
+            self.bg_index = Some(self.background);
+            self.bg_current = background_bytes(self.background)
+                .and_then(|b| decode_background(ctx, self.background, b));
         }
-        let bg = self.background > 0 && self.bg_textures.get(self.background).map_or(false, |t| t.is_some());
-        if bg {
-            if let Some(Some((tex, size))) = self.bg_textures.get(self.background) {
-                let screen = ctx.screen_rect();
-                ctx.layer_painter(egui::LayerId::background()).image(
-                    tex.id(),
-                    screen,
-                    cover_uv(*size, screen),
-                    Color32::from_gray(150),
-                );
-            }
+        let bg = self.bg_current.is_some();
+        if let Some((tex, size)) = &self.bg_current {
+            let screen = ctx.screen_rect();
+            ctx.layer_painter(egui::LayerId::background()).image(
+                tex.id(),
+                screen,
+                cover_uv(*size, screen),
+                Color32::from_gray(150),
+            );
         }
         let busy = self.busy.load(Ordering::SeqCst);
         if self.was_busy && !busy {
@@ -546,22 +642,19 @@ impl eframe::App for App {
         // ---------- Navigation : nouvelle instance, instances, paramètres et compte ----------
         egui::SidePanel::left("nav")
             .frame(frame_for(ctx, bg, dark, false))
-            .resizable(true)
-            .default_width(240.0)
-            .min_width(200.0)
+            .resizable(false)
+            .exact_width(240.0)
             .show(ctx, |ui| {
                 ui.add_space(6.0);
                 let width = ui.available_width();
-                if ui
-                    .add_sized([width, 32.0], egui::Button::new(RichText::new("＋  Nouvelle instance").size(15.0)))
-                    .clicked()
+                if icon_button(ui, Ico::Plus, "Nouvelle instance", egui::vec2(width - 24.0, 32.0), true).clicked()
                 {
                     self.view = View::NewInstance;
                 }
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     ui.strong("Instances");
-                    if ui.button("⟳").on_hover_text("Actualiser").clicked() {
+                    if refresh_button(ui).on_hover_text("Actualiser").clicked() {
                         self.refresh_instances();
                     }
                 });
@@ -572,13 +665,14 @@ impl eframe::App for App {
                     .max_height(list_height)
                     .show(ui, |ui| {
                         for inst in self.instances.clone() {
+                            let icon = self.instance_icon(ctx, &inst);
                             let selected = self.view == View::Instance
                                 && self.selected.as_deref() == Some(inst.name.as_str());
                             let running = running_now.contains_key(&inst.name);
                             let dot = if running { "● " } else { "" };
                             let label = format!("{dot}{}\n{} · {}", inst.name, inst.version, inst.loader_label());
                             let text = if running { RichText::new(label).color(tone(ui, true)) } else { RichText::new(label) };
-                            if ui.selectable_label(selected, text).clicked() {
+                            if list_item(ui, &inst.loader, icon.as_ref(), selected, text).clicked() {
                                 self.selected = Some(inst.name.clone());
                                 self.view = View::Instance;
                                 self.tab = Tab::Play;
@@ -594,10 +688,10 @@ impl eframe::App for App {
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.add_space(6.0);
-                    if ui.selectable_label(self.view == View::Account, "Compte Microsoft").clicked() {
+                    if icon_select(ui, Ico::User, "Compte Microsoft", self.view == View::Account).clicked() {
                         self.view = View::Account;
                     }
-                    if ui.selectable_label(self.view == View::Settings, "Paramètres").clicked() {
+                    if icon_select(ui, Ico::Gear, "Paramètres", self.view == View::Settings).clicked() {
                         self.view = View::Settings;
                     }
                     ui.separator();
@@ -606,12 +700,12 @@ impl eframe::App for App {
 
         let selected_info = self.selected_info();
         if self.view == View::Instance && self.tab == Tab::Mods {
-            if let Some(inst) = selected_info.clone().filter(|i| i.accepts_mods()) {
+            if let Some(inst) = selected_info.clone() {
                 egui::SidePanel::right("mod_detail")
                     .frame(frame_for(ctx, bg, dark, false))
-                    .resizable(true)
-                    .default_width(400.0)
-                    .min_width(300.0)
+                    .show_separator_line(true)
+                    .resizable(false)
+                    .exact_width(400.0)
                     .show(ctx, |ui| {
                         self.mod_detail_view(ui, busy, &mut actions, &inst);
                     });
@@ -645,9 +739,8 @@ impl eframe::App for App {
         // ---------- Journal ----------
         egui::TopBottomPanel::bottom("log")
             .frame(frame_for(ctx, bg, dark, false))
-            .resizable(true)
-            .default_height(150.0)
-            .min_height(60.0)
+            .resizable(false)
+            .exact_height(150.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong("Journal");
@@ -660,7 +753,7 @@ impl eframe::App for App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for line in &snapshot {
-                            ui.monospace(line);
+                            ui.label(RichText::new(line).monospace().color(log_color(ui, line)));
                         }
                     });
             });
@@ -748,6 +841,7 @@ impl eframe::App for App {
                 self.mod_offset,
                 append,
                 CATEGORIES[self.category].1.map(String::from),
+                SOURCES[self.source],
                 self.mod_results.clone(),
                 self.mod_busy.clone(),
                 self.mod_version.clone(),
@@ -778,20 +872,11 @@ impl App {
         ui.add_space(16.0);
 
         if is_running {
-            if ui.add_sized([200.0, 42.0], egui::Button::new(RichText::new("■  Arrêter").size(17.0))).clicked() {
+            if icon_button(ui, Ico::Stop, "Arrêter", egui::vec2(200.0, 42.0), true).clicked() {
                 actions.push(Action::Stop(inst.name.clone()));
             }
-        } else if ui.add_sized([200.0, 42.0], egui::Button::new(RichText::new("▶  Jouer").size(17.0))).clicked() {
-            let mut args = vec![
-                "launch".into(),
-                inst.name.clone(),
-                "--user".into(),
-                self.username.clone(),
-                "--memory".into(),
-                self.memory.clone(),
-                "--java".into(),
-                self.java.clone(),
-            ];
+        } else if icon_button(ui, Ico::Play, "Jouer", egui::vec2(200.0, 42.0), true).clicked() {
+            let mut args = vec!["launch".into(), inst.name.clone()];
             if self.offline {
                 args.push("--offline".into());
             }
@@ -802,7 +887,62 @@ impl App {
 
     /// Onglet Réglages d'une instance : emplacement et suppression.
     fn config_view(&mut self, ui: &mut egui::Ui, busy: bool, is_running: bool, actions: &mut Vec<Action>, inst: &InstanceInfo) {
-        ui.strong("Emplacement");
+        ui.strong("Réglages de l'instance");
+        icon_label(ui, Ico::Info, "Un champ vide utilise le réglage global. Les réglages sont appliqués au prochain lancement.");
+        ui.add_space(6.0);
+        egui::Grid::new("inst_edit").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+            icon_label(ui, Ico::Edit, "Pseudo");
+            ui.text_edit_singleline(&mut self.edit.username);
+            ui.end_row();
+            ui.label("Mémoire (ex. 4G)");
+            ui.text_edit_singleline(&mut self.edit.memory);
+            ui.end_row();
+            ui.label("Java");
+            ui.text_edit_singleline(&mut self.edit.java);
+            ui.end_row();
+            ui.label("Arguments JVM en plus");
+            ui.text_edit_singleline(&mut self.edit.extra);
+            ui.end_row();
+            icon_label(ui, Ico::Image, "Icône (chemin d'image)");
+            ui.text_edit_singleline(&mut self.edit.icon);
+            ui.end_row();
+        });
+        ui.label("Notes");
+        ui.add(egui::TextEdit::multiline(&mut self.edit.notes).desired_rows(3).desired_width(480.0));
+        ui.add_space(6.0);
+        if icon_button(ui, Ico::Check, "Enregistrer les réglages", egui::Vec2::ZERO, !busy).clicked() {
+            let mut args: Vec<String> = vec![
+                "instances".into(),
+                "set".into(),
+                inst.name.clone(),
+                "--username".into(),
+                self.edit.username.clone(),
+                "--memory".into(),
+                self.edit.memory.clone(),
+                "--java".into(),
+                self.edit.java.clone(),
+                "--jvm-args".into(),
+                self.edit.extra.clone(),
+                "--notes".into(),
+                self.edit.notes.clone(),
+            ];
+            if !self.edit.icon.trim().is_empty() {
+                args.push("--icon".into());
+                args.push(self.edit.icon.trim().into());
+            }
+            actions.push(Action::Cli(args));
+            self.icons.remove(&inst.name);
+            self.icon_checked.remove(&inst.name);
+            self.edit.icon.clear();
+        }
+        ui.add_space(16.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 16.0), egui::Sense::hover());
+            let col = ui.visuals().text_color();
+            draw_icon(ui.painter(), Ico::Folder, r.center(), 14.0, col);
+            ui.strong("Emplacement");
+        });
         ui.weak(self.data.join("instances").join(&inst.name).display().to_string());
         ui.add_space(20.0);
         ui.separator();
@@ -892,6 +1032,17 @@ impl App {
         });
 
         ui.add_space(18.0);
+        ui.strong("CurseForge");
+        ui.weak("Clé d'API gratuite à demander sur console.curseforge.com.");
+        ui.horizontal(|ui| {
+            ui.label("Clé :");
+            ui.add(egui::TextEdit::singleline(&mut self.cf_key).password(true).desired_width(340.0));
+            if icon_button(ui, Ico::Check, "Enregistrer", egui::Vec2::ZERO, true).clicked() {
+                *save_id = true;
+            }
+        });
+
+        ui.add_space(18.0);
         ui.strong("Données");
         ui.weak(format!("Dossier : {}", self.data.display()));
 
@@ -904,7 +1055,7 @@ impl App {
                         .desired_width(340.0)
                         .hint_text("vide = identifiant officiel"),
                 );
-                if ui.button("Enregistrer").clicked() {
+                if icon_button(ui, Ico::Check, "Enregistrer", egui::Vec2::ZERO, true).clicked() {
                     *save_id = true;
                 }
             });
@@ -956,6 +1107,10 @@ impl App {
             ui.label("Nom de l'instance");
             ui.text_edit_singleline(&mut self.install_name);
             ui.end_row();
+
+            ui.label("Pseudo");
+            ui.text_edit_singleline(&mut self.install_user);
+            ui.end_row();
         });
         ui.add_space(12.0);
         if ui.add_enabled(!busy, egui::Button::new(RichText::new("Créer l'instance").size(16.0))).clicked() {
@@ -965,14 +1120,17 @@ impl App {
                 self.install_name.trim().to_string()
             };
             let version = self.install_version.split_whitespace().next().unwrap_or_default().to_string();
-            actions.push(Action::Cli(vec![
+            let args: Vec<String> = vec![
                 "install".into(),
                 version,
                 "--name".into(),
                 name,
                 "--loader".into(),
                 LOADERS[self.install_loader].into(),
-            ]));
+                "--username".into(),
+                self.install_user.clone(),
+            ];
+            actions.push(Action::Cli(args));
         }
         ui.add_space(8.0);
         ui.weak("La première installation de Forge ou NeoForge télécharge beaucoup de fichiers.");
@@ -1017,7 +1175,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("Code :");
                     ui.label(RichText::new(&code).monospace().size(22.0).strong());
-                    if ui.button("Copier").clicked() {
+                    if icon_button(ui, Ico::Copy, "Copier", egui::Vec2::ZERO, true).clicked() {
                         ui.ctx().copy_text(code.clone());
                     }
                 });
@@ -1057,13 +1215,39 @@ impl App {
         }
 
         ui.horizontal(|ui| {
+            for (i, label) in SOURCE_LABELS.iter().enumerate() {
+                if ui.selectable_label(self.source == i, *label).clicked() && self.source != i {
+                    self.source = i;
+                    *search_in = Some((inst.name.clone(), false));
+                }
+            }
+            if self.source == 1 && self.cf_key.trim().is_empty() {
+                ui.colored_label(tone(ui, false), "Clé CurseForge manquante : voir Paramètres");
+            }
+            if self.source == 1 {
+                ui.separator();
+                ui.label("Installer par ID :");
+                ui.add(egui::TextEdit::singleline(&mut self.cf_id).desired_width(90.0).hint_text("ex. 238222"));
+                let id_ok = !self.cf_id.trim().is_empty() && self.cf_id.trim().chars().all(|c| c.is_ascii_digit());
+                if icon_button(ui, Ico::Download, "Installer", egui::Vec2::ZERO, !busy && id_ok).clicked() {
+                    actions.push(Action::Cli(vec![
+                        "mods".into(),
+                        "add".into(),
+                        inst.name.clone(),
+                        format!("cf:{}", self.cf_id.trim()),
+                    ]));
+                    self.cf_id.clear();
+                }
+            }
+        });
+        ui.horizontal(|ui| {
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.mods_query)
                     .desired_width(380.0)
                     .hint_text("Rechercher un mod…"),
             );
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ui.button("Rechercher").clicked() || enter {
+            if icon_button(ui, Ico::Search, "Rechercher", egui::Vec2::ZERO, true).clicked() || enter {
                 *search_in = Some((inst.name.clone(), false));
             }
             ui.separator();
@@ -1152,7 +1336,7 @@ impl App {
                 if installed {
                     ui.colored_label(tone(ui, true), "✓ Installé");
                 } else {
-                    if ui.add_enabled(!busy, egui::Button::new("Installer")).clicked() {
+                    if icon_button(ui, Ico::Download, "Installer", egui::Vec2::ZERO, !busy).clicked() {
                         actions.push(Action::Cli(vec![
                             "mods".into(),
                             "add".into(),
@@ -1205,7 +1389,7 @@ impl App {
                         let text = RichText::new(file.clone());
                         ui.label(if enabled { text } else { text.weak() });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add_enabled(!busy, egui::Button::new("Supprimer")).clicked() {
+                            if icon_button(ui, Ico::Trash, "Supprimer", egui::Vec2::ZERO, !busy).clicked() {
                                 actions.push(Action::Cli(vec![
                                     "mods".into(),
                                     "remove".into(),
@@ -1232,7 +1416,6 @@ impl App {
         };
         let installed = self.installed_ids.contains(&hit.project_id);
         let tex = self.texture(hit.icon_url.as_deref());
-        let gallery = self.texture(hit.gallery.first().map(String::as_str));
         let pid = hit.project_id.clone();
         if self.body_requested.insert(pid.clone()) {
             fetch_body(self.cli.clone(), pid.clone(), self.bodies.clone());
@@ -1279,8 +1462,15 @@ impl App {
             .id_salt("detail_desc")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if let Some(g) = gallery {
-                    ui.add(egui::Image::new(&g).max_width(ui.available_width()).rounding(6.0));
+                for url in hit.gallery.iter().take(8) {
+                    match self.texture_max(url, 512) {
+                        Some(t) => {
+                            ui.add(egui::Image::new(&t).max_width(ui.available_width()).rounding(6.0));
+                        }
+                        None => {
+                            ui.weak("Chargement de l'image…");
+                        }
+                    }
                     ui.add_space(8.0);
                 }
                 match &body {
@@ -1354,6 +1544,7 @@ fn read_instances(data: &Path) -> Vec<InstanceInfo> {
                     let raw = std::fs::read(e.path().join("instance.json")).ok()?;
                     let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
                     Some(InstanceInfo {
+                        icon: v["icon"].as_str().unwrap_or("").to_string(),
                         name,
                         version: v["minecraft_version"].as_str().unwrap_or("?").to_string(),
                         loader: v["loader"].as_str().filter(|s| !s.is_empty()).unwrap_or("vanilla").to_string(),
@@ -1365,6 +1556,21 @@ fn read_instances(data: &Path) -> Vec<InstanceInfo> {
         .unwrap_or_default();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+fn read_global(data: &Path, key: &str) -> Option<String> {
+    std::fs::read(data.join("config.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v[key].as_str().map(String::from))
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn read_cf_key(data: &Path) -> Option<String> {
+    std::fs::read(data.join("config.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v["curseforge_key"].as_str().map(String::from))
 }
 
 fn read_dark(data: &Path) -> bool {
@@ -1429,6 +1635,7 @@ fn search_mods(
     offset: u32,
     append: bool,
     category: Option<String>,
+    source: &'static str,
     store: Shared<SearchResult>,
     busy: Arc<AtomicBool>,
     version: Arc<AtomicUsize>,
@@ -1443,6 +1650,8 @@ fn search_mods(
             "--offset".into(),
             offset.to_string(),
         ];
+        args.push("--source".into());
+        args.push(source.into());
         if let Some(c) = category {
             args.push("--category".into());
             args.push(c);
@@ -1474,11 +1683,11 @@ fn search_mods(
 }
 
 /// Télécharge une image, la réduit et la transmet à l'interface (None en cas d'échec).
-fn fetch_image(url: String, queue: Shared<Vec<(String, Option<egui::ColorImage>)>>) {
+fn fetch_image(url: String, max: u32, queue: Shared<Vec<(String, Option<egui::ColorImage>)>>) {
     thread::spawn(move || {
         let decoded = (|| -> Option<egui::ColorImage> {
             let bytes = reqwest::blocking::get(&url).ok()?.bytes().ok()?;
-            let img = image::load_from_memory(&bytes).ok()?.thumbnail(256, 256).to_rgba8();
+            let img = image::load_from_memory(&bytes).ok()?.thumbnail(max, max).to_rgba8();
             let size = [img.width() as usize, img.height() as usize];
             Some(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
         })();
@@ -1534,12 +1743,15 @@ fn run_job(cli: PathBuf, args: Vec<String>, log: Log, busy: Arc<AtomicBool>) {
 fn run_launch(cli: PathBuf, args: Vec<String>, name: String, log: Log, running: Running) {
     thread::spawn(move || {
         push(&log, format!("$ crismilauncher {}", args.join(" ")));
-        let spawned = Command::new(&cli)
-            .args(&args)
-            .process_group(0)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
+        let mut cmd = Command::new(&cli);
+        cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // Sous Unix, le CLI a son propre groupe : l'arrêt atteint aussi Java
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let spawned = cmd.spawn();
         match spawned {
             Ok(mut child) => {
                 running.lock().unwrap().insert(name.clone(), child.id());
@@ -1571,7 +1783,10 @@ fn stop_instance(running: &Running, name: &str, log: &Log) {
     let pid = running.lock().unwrap().get(name).copied();
     match pid {
         Some(pid) => {
+            #[cfg(unix)]
             let status = Command::new("kill").args(["-TERM", "--", &format!("-{pid}")]).status();
+            #[cfg(windows)]
+            let status = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
             match status {
                 Ok(s) if s.success() => push(log, format!("■ arrêt demandé pour « {name} »")),
                 _ => push(log, format!("✗ impossible d'arrêter « {name} »")),
@@ -1593,4 +1808,204 @@ fn push(log: &Log, line: String) {
     if lines.len() > 3000 {
         lines.drain(0..1000);
     }
+}
+
+// ---------- Icônes dessinées (aucun fichier externe) ----------
+
+#[derive(Clone, Copy)]
+enum Ico {
+    Play,
+    Stop,
+    Gear,
+    User,
+    Plus,
+    Download,
+    Trash,
+    Refresh,
+    Folder,
+    Search,
+    Edit,
+    Check,
+    Info,
+    Image,
+    Copy,
+}
+
+fn draw_icon(p: &egui::Painter, kind: Ico, c: Pos2, s: f32, col: Color32) {
+    let r = s / 2.0;
+    let st = Stroke::new(1.8_f32, col);
+    let at = |dx: f32, dy: f32| Pos2::new(c.x + dx * r, c.y + dy * r);
+    match kind {
+        Ico::Play => {
+            p.add(Shape::convex_polygon(vec![at(-0.6, -1.0), at(-0.6, 1.0), at(1.0, 0.0)], col, Stroke::NONE));
+        }
+        Ico::Stop => {
+            p.rect_filled(Rect::from_center_size(c, egui::vec2(s * 0.85, s * 0.85)), 2.0, col);
+        }
+        Ico::Gear => {
+            p.circle_stroke(c, r * 0.7, st);
+            p.circle_filled(c, r * 0.28, col);
+            for i in 0..8 {
+                let a = i as f32 * TAU / 8.0;
+                let dir = egui::vec2(a.cos(), a.sin());
+                p.line_segment([c + dir * r * 0.7, c + dir * r], st);
+            }
+        }
+        Ico::User => {
+            p.circle_stroke(at(0.0, -0.45), r * 0.42, st);
+            let arc: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let t = std::f32::consts::PI * i as f32 / 12.0;
+                    Pos2::new(c.x - t.cos() * r * 0.85, c.y + 0.75 * r - t.sin() * r * 0.55)
+                })
+                .collect();
+            p.add(Shape::line(arc, st));
+        }
+        Ico::Plus => {
+            p.line_segment([at(-0.9, 0.0), at(0.9, 0.0)], st);
+            p.line_segment([at(0.0, -0.9), at(0.0, 0.9)], st);
+        }
+        Ico::Download => {
+            p.line_segment([at(0.0, -1.0), at(0.0, 0.5)], st);
+            p.line_segment([at(-0.5, 0.0), at(0.0, 0.5)], st);
+            p.line_segment([at(0.5, 0.0), at(0.0, 0.5)], st);
+            p.line_segment([at(-0.9, 1.0), at(0.9, 1.0)], st);
+        }
+        Ico::Trash => {
+            p.rect_stroke(Rect::from_min_max(at(-0.6, -0.4), at(0.6, 1.0)), 1.0, st);
+            p.line_segment([at(-0.9, -0.5), at(0.9, -0.5)], st);
+        }
+        Ico::Refresh => {
+            let arc: Vec<Pos2> = (0..=24)
+                .map(|i| {
+                    let t = 0.4 + (TAU - 0.8) * i as f32 / 24.0;
+                    Pos2::new(c.x + t.cos() * r * 0.85, c.y + t.sin() * r * 0.85)
+                })
+                .collect();
+            p.add(Shape::line(arc, st));
+            p.line_segment([at(0.55, -0.9), at(0.9, -0.45)], st);
+        }
+        Ico::Folder => {
+            p.rect_stroke(Rect::from_min_max(at(-1.0, -0.5), at(1.0, 0.8)), 2.0, st);
+        }
+        Ico::Search => {
+            p.circle_stroke(at(-0.2, -0.2), r * 0.6, st);
+            p.line_segment([at(0.3, 0.3), at(0.9, 0.9)], st);
+        }
+        Ico::Edit => {
+            p.line_segment([at(-0.8, 0.8), at(0.6, -0.6)], st);
+            p.line_segment([at(0.6, -0.6), at(0.9, -0.9)], st);
+            p.line_segment([at(-0.8, 0.8), at(-0.9, 1.0)], st);
+        }
+        Ico::Check => {
+            p.add(Shape::line(vec![at(-0.9, 0.0), at(-0.2, 0.7), at(1.0, -0.7)], st));
+        }
+        Ico::Info => {
+            p.circle_stroke(c, r * 0.9, st);
+            p.circle_filled(at(0.0, -0.5), 1.5, col);
+            p.line_segment([at(0.0, -0.1), at(0.0, 0.6)], st);
+        }
+        Ico::Image => {
+            p.rect_stroke(Rect::from_min_max(at(-0.9, -0.8), at(0.9, 0.8)), 2.0, st);
+            p.add(Shape::line(vec![at(-0.8, 0.7), at(-0.2, -0.1), at(0.3, 0.4), at(0.8, -0.2)], st));
+        }
+        Ico::Copy => {
+            p.rect_stroke(Rect::from_min_max(at(-0.9, -0.9), at(0.4, 0.4)), 1.0, st);
+            p.rect_stroke(Rect::from_min_max(at(-0.4, -0.4), at(0.9, 0.9)), 1.0, st);
+        }
+    }
+}
+
+/// Bouton avec icône dans une zone dédiée à gauche du texte.
+fn icon_button(ui: &mut egui::Ui, kind: Ico, text: &str, size: egui::Vec2, enabled: bool) -> egui::Response {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+        let col = if enabled { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
+        draw_icon(ui.painter(), kind, rect.center(), 14.0, col);
+        ui.add_enabled(enabled, egui::Button::new(text).min_size(size))
+    })
+    .inner
+}
+
+/// Entrée de navigation avec icône dans une zone dédiée.
+fn icon_select(ui: &mut egui::Ui, kind: Ico, text: &str, selected: bool) -> egui::Response {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+        let col = ui.visuals().text_color();
+        draw_icon(ui.painter(), kind, rect.center(), 14.0, col);
+        ui.selectable_label(selected, text)
+    })
+    .inner
+}
+
+fn loader_color(loader: &str) -> Color32 {
+    match loader {
+        "fabric" => Color32::from_rgb(220, 200, 150),
+        "quilt" => Color32::from_rgb(170, 90, 230),
+        "forge" => Color32::from_rgb(200, 120, 60),
+        "neoforge" => Color32::from_rgb(230, 130, 40),
+        _ => Color32::from_rgb(110, 200, 130),
+    }
+}
+
+/// Instance dans la liste : pastille de couleur selon le loader, puis le nom.
+fn list_item(
+    ui: &mut egui::Ui,
+    loader: &str,
+    icon: Option<&egui::TextureHandle>,
+    selected: bool,
+    text: RichText,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        match icon {
+            Some(t) => {
+                ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(22.0, 22.0)).rounding(4.0));
+            }
+            None => {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 14.0), egui::Sense::hover());
+                ui.painter().circle_filled(rect.center(), 4.5, loader_color(loader));
+            }
+        }
+        ui.selectable_label(selected, text)
+    })
+    .inner
+}
+
+/// Bouton « actualiser » dessiné.
+fn refresh_button(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), egui::Sense::click());
+    let col = ui.visuals().text_color();
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    draw_icon(ui.painter(), Ico::Refresh, rect.center(), 14.0, col);
+    resp
+}
+
+/// Couleur d'une ligne du journal : erreurs en rouge, réussites en vert, commandes en bleu,
+/// avertissements et étapes en orange. Les couleurs s'adaptent au thème.
+fn log_color(ui: &egui::Ui, line: &str) -> Color32 {
+    let dark = ui.visuals().dark_mode;
+    let pick = |d: Color32, l: Color32| if dark { d } else { l };
+    if line.starts_with("$ ") {
+        pick(Color32::from_rgb(120, 170, 255), Color32::from_rgb(30, 90, 200))
+    } else if line.contains('✗') || line.starts_with("Error") || line.contains("ERROR") {
+        tone(ui, false)
+    } else if line.contains('✓') {
+        tone(ui, true)
+    } else if line.contains("WARN") || line.contains('⚠') || line.starts_with('■') || line.starts_with('→') {
+        pick(Color32::from_rgb(235, 185, 70), Color32::from_rgb(160, 100, 0))
+    } else {
+        ui.visuals().text_color()
+    }
+}
+
+/// Texte précédé d'une icône dans une zone dédiée.
+fn icon_label(ui: &mut egui::Ui, kind: Ico, text: &str) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+        let col = ui.visuals().text_color();
+        draw_icon(ui.painter(), kind, rect.center(), 14.0, col);
+        ui.label(text);
+    });
 }
