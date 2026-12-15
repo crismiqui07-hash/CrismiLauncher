@@ -336,9 +336,9 @@ impl App {
         // Le CLI est installé à côté de l'interface ; sinon on compte sur le PATH.
         let cli = std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.join("crismilauncher")))
+            .and_then(|p| p.parent().map(|d| d.join(format!("crismilauncher{}", std::env::consts::EXE_SUFFIX))))
             .filter(|p| p.exists())
-            .unwrap_or_else(|| PathBuf::from("crismilauncher"));
+            .unwrap_or_else(|| PathBuf::from(format!("crismilauncher{}", std::env::consts::EXE_SUFFIX)));
 
         let versions: Shared<Vec<String>> = Arc::new(Mutex::new(Vec::new()));
         fetch_versions(cli.clone(), versions.clone(), false);
