@@ -5,9 +5,23 @@ cd "$(dirname "$0")"
 
 ARCH=x86_64
 VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+
+# --dev : version de développement (hors ligne autorisé), à ne jamais distribuer publiquement
+DEV=0
+FEATURES=""
+APP_NAME="CrismiLauncher"
+if [[ "${1:-}" == "--dev" ]]; then
+    DEV=1
+    FEATURES="--features dev-tools"
+    APP_NAME="CrismiLauncher DEV"
+fi
 APPDIR=build/AppDir
 TOOL=build/appimagetool-$ARCH.AppImage
-OUT="CrismiLauncher-$VERSION-$ARCH.AppImage"
+if [[ $DEV -eq 1 ]]; then
+    OUT="CrismiLauncher-DEV-$VERSION-$ARCH.AppImage"
+else
+    OUT="CrismiLauncher-$VERSION-$ARCH.AppImage"
+fi
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31merreur:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -18,7 +32,7 @@ command -v cargo >/dev/null 2>&1 || die "cargo introuvable, lance d'abord ./inst
 command -v curl  >/dev/null 2>&1 || die "curl requis : sudo apt install curl"
 
 info "Compilation en release"
-cargo build --release
+cargo build --release $FEATURES
 
 info "Assemblage de l'AppDir"
 rm -rf build
@@ -33,7 +47,7 @@ DESKTOP="$APPDIR/crismilauncher.desktop"
 cat > "$DESKTOP" << DESKTOP_EOF
 [Desktop Entry]
 Type=Application
-Name=CrismiLauncher
+Name=$APP_NAME
 Comment=Lanceur Minecraft rapide
 Exec=crismilauncher-gui
 Icon=crismilauncher

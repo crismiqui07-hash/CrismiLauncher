@@ -1,6 +1,7 @@
 //! Connexion au compte Microsoft.
 //! Chaîne : Microsoft (device code) → Xbox Live → XSTS → services Minecraft.
 
+#[cfg(feature = "dev-tools")]
 use crate::cache::sha1_bytes;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::de::DeserializeOwned;
@@ -50,6 +51,8 @@ pub struct Auth {
 }
 
 impl Auth {
+    /// Identité hors ligne : uniquement dans les builds de développement.
+    #[cfg(feature = "dev-tools")]
     pub fn offline(name: &str) -> Self {
         let h = sha1_bytes(format!("OfflinePlayer:{name}").as_bytes());
         Self { name: name.into(), uuid: dashed(&h), token: "0".into(), user_type: "legacy" }
@@ -60,6 +63,7 @@ impl Auth {
     }
 }
 
+#[cfg(feature = "dev-tools")]
 fn dashed(h: &str) -> String {
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
@@ -274,7 +278,7 @@ async fn minecraft_login(http: &reqwest::Client, ms_access: &str) -> Result<Sess
         .error_for_status()?
         .json()
         .await?;
-    if store["items"].as_array().map_or(true, |items| items.is_empty()) {
+    if !owns_minecraft(&store) {
         bail!("ce compte Microsoft ne possède pas Minecraft Java Edition");
     }
 
@@ -314,6 +318,36 @@ fn xbox_error(code: u64) -> String {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn propriete_java_exigee() {
+        let owned = serde_json::json!({"items":[{"name":"game_minecraft"}]});
+        let other = serde_json::json!({"items":[{"name":"minecraft_dungeons"}]});
+        let empty = serde_json::json!({"items":[]});
+        assert!(owns_minecraft(&owned));
+        assert!(!owns_minecraft(&other));
+        assert!(!owns_minecraft(&empty));
+        assert!(!owns_minecraft(&serde_json::json!({})));
+    }
+
+    #[test]
+    fn session_en_cache_expiree_refusee() {
+        let acc = |expires| Account {
+            name: "p".into(),
+            uuid: "u".into(),
+            refresh_token: "r".into(),
+            mc_token: "t".into(),
+            mc_expires: expires,
+        };
+        assert!(cached_session(&acc(now_secs() + 86_400)).is_some());
+        assert!(cached_session(&acc(now_secs() + 60)).is_none());
+        assert!(cached_session(&acc(0)).is_none());
+    }
+}
+
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -334,6 +368,15 @@ pub fn cached_session(acc: &Account) -> Option<Session> {
     })
 }
 
+/// Vérifie la propriété de Minecraft Java Edition dans la liste des entitlements.
+pub fn owns_minecraft(store: &Value) -> bool {
+    store["items"].as_array().map_or(false, |items| {
+        items
+            .iter()
+            .any(|i| matches!(i["name"].as_str(), Some("game_minecraft") | Some("product_minecraft")))
+    })
+}
+
 pub fn load_account(path: &Path) -> Result<Option<Account>> {
     if !path.exists() {
         return Ok(None);
@@ -346,6 +389,7 @@ pub fn save_account(path: &Path, acc: &Account) -> Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::write(path, serde_json::to_vec_pretty(acc)?)?;
+    // Droits 600 : seulement sous Unix (sous Windows, le dossier utilisateur est déjà privé)
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

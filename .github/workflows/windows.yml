@@ -1,3 +1,5 @@
+# Compile CrismiLauncher pour Windows sur une machine Windows de GitHub.
+# Se lance à la main (onglet Actions → Build Windows → Run workflow) ou à chaque tag v*.
 name: Build Windows
 
 on:
@@ -14,12 +16,6 @@ jobs:
 
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
-
-      - name: Vérification rapide
-        run: cargo check --bins
 
       - name: Compiler en release
         run: cargo build --release --bins

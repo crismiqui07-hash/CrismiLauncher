@@ -6,6 +6,11 @@ edition = "2021"
 description = "Lanceur Minecraft rapide écrit en Rust"
 license = "MIT"
 
+[features]
+# Outils de développement (simulation hors ligne, identifiant personnalisé).
+# Absent des builds publics : à activer seulement avec --features dev-tools.
+dev-tools = []
+
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json", "blocking", "gzip"] }

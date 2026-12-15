@@ -5,6 +5,7 @@ mod downloader;
 mod forge;
 mod loader;
 mod mods_index;
+mod modpack;
 mod modrinth;
 mod instance;
 mod launch;
@@ -52,6 +53,14 @@ enum Cmd {
         /// Pseudo de l'instance
         #[arg(long)]
         username: Option<String>,
+        /// Groupe d'affichage
+        #[arg(long)]
+        group: Option<String>,
+    },
+    /// Modpacks Modrinth : recherche, contenu et installation
+    Modpack {
+        #[command(subcommand)]
+        cmd: ModpackCmd,
     },
     /// Gère les instances
     Instances {
@@ -107,6 +116,34 @@ fn migrate_data_dir() {
 }
 
 #[derive(Subcommand)]
+enum ModpackCmd {
+    /// Recherche de modpacks
+    Search {
+        #[arg(default_value = "")]
+        query: String,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Description et liste des mods d'un modpack
+    Info {
+        project: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Crée une instance à partir d'un modpack
+    Install {
+        project: String,
+        /// Nom de la nouvelle instance
+        #[arg(long)]
+        name: String,
+        #[arg(short, long, default_value_t = 32)]
+        jobs: usize,
+    },
+}
+
+#[derive(Subcommand)]
 enum InstCmd {
     /// Modifie les réglages d'une instance (une valeur vide remet la valeur globale)
     Set {
@@ -121,6 +158,9 @@ enum InstCmd {
         jvm_args: Option<String>,
         #[arg(long)]
         notes: Option<String>,
+        /// Groupe d'affichage
+        #[arg(long)]
+        group: Option<String>,
         /// Image copiée comme icône de l'instance (png, jpg, webp)
         #[arg(long)]
         icon: Option<PathBuf>,
@@ -210,13 +250,16 @@ async fn main() -> Result<()> {
 
     match cli.cmd {
         Cmd::List { all } => list(&cache, all).await,
-        Cmd::Install { version, name, jobs, loader, loader_version, username } => {
+        Cmd::Install { version, name, jobs, loader, loader_version, username, group } => {
             let name = name.unwrap_or_else(|| version.clone());
             install(&data, &cache, &version, &name, jobs, &loader, loader_version.as_deref()).await?;
             let mut v: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(data.join("instances").join(&name).join("instance.json"))?)?;
             if let Some(u) = username.and_then(|u| non_empty(&u)) {
                 v["username"] = u.into();
+            }
+            if let Some(g) = group.and_then(|g| non_empty(&g)) {
+                v["group"] = g.into();
             }
             std::fs::write(
                 data.join("instances").join(&name).join("instance.json"),
@@ -225,8 +268,9 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Mods { cmd } => mods_cmd(&data, cmd).await,
+        Cmd::Modpack { cmd } => modpack_cmd(&data, &cache, cmd).await,
         Cmd::Instances { cmd } => match cmd {
-            InstCmd::Set { name, username, memory, java, jvm_args, notes, icon } => {
+            InstCmd::Set { name, username, memory, java, jvm_args, notes, group, icon } => {
                 let dir = data.join("instances").join(read_meta(&data, &name)?.name);
                 let path = dir.join("instance.json");
                 let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
@@ -244,6 +288,9 @@ async fn main() -> Result<()> {
                 }
                 if let Some(n) = notes {
                     v["notes"] = n.into();
+                }
+                if let Some(g) = group {
+                    v["group"] = g.trim().into();
                 }
                 if let Some(icon) = icon {
                     let ext = icon.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
@@ -282,6 +329,10 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Launch { name, user, memory, java, offline } => {
+            #[cfg(not(feature = "dev-tools"))]
+            if offline {
+                bail!("le mode hors ligne n'est pas disponible : connecte un compte Microsoft");
+            }
             let root = data.join("instances").join(&name);
             let raw = std::fs::read(root.join("instance.json"))
                 .with_context(|| format!("instance « {name} » introuvable"))?;
@@ -302,18 +353,22 @@ async fn main() -> Result<()> {
 
 /// Identifiant Azure : variable d'environnement (dev), puis config.json (avancé), sinon l'officiel.
 fn client_id(data: &Path) -> Result<String> {
-    if let Ok(v) = std::env::var("CRISMILAUNCHER_AZURE_CLIENT_ID") {
-        if !v.trim().is_empty() {
-            return Ok(v.trim().to_string());
+    #[cfg(feature = "dev-tools")]
+    {
+        if let Ok(v) = std::env::var("CRISMILAUNCHER_AZURE_CLIENT_ID") {
+            if !v.trim().is_empty() {
+                return Ok(v.trim().to_string());
+            }
         }
-    }
-    if let Ok(raw) = std::fs::read(data.join("config.json")) {
-        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) {
-            if let Some(id) = v["azure_client_id"].as_str().filter(|s| !s.trim().is_empty()) {
-                return Ok(id.trim().to_string());
+        if let Ok(raw) = std::fs::read(data.join("config.json")) {
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) {
+                if let Some(id) = v["azure_client_id"].as_str().filter(|s| !s.trim().is_empty()) {
+                    return Ok(id.trim().to_string());
+                }
             }
         }
     }
+    let _ = data;
     Ok(auth::BUILTIN_CLIENT_ID.to_string())
 }
 
@@ -325,6 +380,46 @@ fn read_meta(data: &Path, name: &str) -> Result<InstanceMeta> {
     let raw = std::fs::read(data.join("instances").join(name).join("instance.json"))
         .with_context(|| format!("instance « {name} » introuvable"))?;
     Ok(serde_json::from_slice(&raw)?)
+}
+
+async fn modpack_cmd(data: &Path, cache: &Cache, cmd: ModpackCmd) -> Result<()> {
+    let http = auth::http_client()?;
+    match cmd {
+        ModpackCmd::Search { query, offset, json } => {
+            let hits = modpack::search(&http, &query, offset).await?;
+            if json {
+                println!("{}", serde_json::to_string(&hits)?);
+            } else {
+                for h in &hits {
+                    println!("{:<28} {:>10} téléch.  {}", h.title, h.downloads, h.project_id);
+                }
+            }
+        }
+        ModpackCmd::Info { project, json } => {
+            let info = modpack::info(&http, &project).await?;
+            if json {
+                println!("{}", serde_json::to_string(&info)?);
+            } else {
+                println!("{}", info.body);
+                for m in &info.mods {
+                    println!("- {}", m.title);
+                }
+            }
+        }
+        ModpackCmd::Install { project, name, jobs } => {
+            let (bytes, index) = modpack::latest_mrpack(&http, &project).await?;
+            let (loader, loader_version) = modpack::loader_of(&index)?;
+            let mc = index["dependencies"]["minecraft"]
+                .as_str()
+                .context("modpack sans version de Minecraft")?
+                .to_string();
+            install(data, cache, &mc, &name, jobs, loader, Some(&loader_version)).await?;
+            let mc_dir = data.join("instances").join(&name).join(".minecraft");
+            let count = modpack::apply(&http, &mc_dir, &index, &bytes).await?;
+            println!("✓ modpack installé dans « {name} » ({count} fichiers)");
+        }
+    }
+    Ok(())
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -509,15 +604,17 @@ fn json_args(p: &serde_json::Value, key: &str) -> Vec<String> {
 
 /// Choisit l'identité : compte Microsoft si connecté, sinon pseudo hors ligne.
 async fn resolve_auth(data: &Path, account_path: &Path, user: &str, offline: bool) -> Result<auth::Auth> {
-    if offline {
-        println!("Mode hors ligne (forcé)");
-        return Ok(auth::Auth::offline(user));
-    }
-    match auth::load_account(account_path)? {
-        None => {
-            println!("Mode hors ligne (aucun compte Microsoft connecté)");
-            Ok(auth::Auth::offline(user))
+    #[cfg(feature = "dev-tools")]
+    {
+        if offline {
+            println!("[dev-tools] identité hors ligne (outil de développement)");
+            return Ok(auth::Auth::offline(user));
         }
+    }
+    let _ = (user, offline);
+    // Pas de repli hors ligne : sans compte Microsoft vérifié, le jeu ne se lance pas.
+    match auth::load_account(account_path)? {
+        None => bail!("aucun compte Microsoft connecté : lance « crismilauncher login »"),
         Some(acc) => {
             if let Some(s) = auth::cached_session(&acc) {
                 println!("Connecté en tant que {} (session en cache)", s.name);
@@ -723,6 +820,7 @@ async fn install(
         extra_jvm_args: String::new(),
         notes: String::new(),
         icon: String::new(),
+        group: String::new(),
     })?;
 
     println!("✓ Instance « {name} » prête ({loader}) : {}", inst.root.display());

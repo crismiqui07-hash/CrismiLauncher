@@ -3,6 +3,9 @@
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Shape, Stroke};
 use std::f32::consts::TAU;
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
+#[path = "../i18n.rs"]
+mod i18n;
+use i18n::{t, Lang};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
@@ -138,7 +141,7 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 760.0])
             .with_min_inner_size([860.0, 520.0])
-            .with_title("CrismiLauncher"),
+            .with_title(if cfg!(feature = "dev-tools") { "CrismiLauncher DEV" } else { "CrismiLauncher" }),
         ..Default::default()
     };
     eframe::run_native("CrismiLauncher", options, Box::new(|_cc| Ok(Box::new(App::new()))))
@@ -165,6 +168,7 @@ struct ModHit {
 #[derive(Clone)]
 struct InstanceInfo {
     icon: String,
+    group: String,
     name: String,
     version: String,
     loader: String,
@@ -189,6 +193,24 @@ impl InstanceInfo {
 }
 
 /// Onglets d'une instance sélectionnée.
+/// Aperçu d'un modpack renvoyé par le CLI.
+#[derive(Deserialize, Clone, Default)]
+struct MpInfo {
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    mods: Vec<MpMod>,
+}
+
+#[derive(Deserialize, Clone)]
+struct MpMod {
+    #[allow(dead_code)]
+    project_id: String,
+    title: String,
+    #[serde(default)]
+    icon_url: Option<String>,
+}
+
 #[derive(Clone, Default)]
 struct InstEdit {
     username: String,
@@ -210,7 +232,9 @@ enum Tab {
 #[derive(PartialEq, Clone, Copy)]
 enum View {
     Instance,
+    #[allow(dead_code)]
     NewInstance,
+    Modpacks,
     Account,
     Settings,
 }
@@ -265,12 +289,28 @@ struct App {
     background: usize,
     source: usize,
     cf_key: String,
+    lang: Lang,
+    create_open: bool,
+    cr_search: String,
+    cr_version: String,
+    cr_loader: usize,
+    cr_loader_version: String,
+    cr_name: String,
+    cr_name_auto: bool,
+    cr_group: String,
     cf_id: String,
     install_user: String,
     edit: InstEdit,
     edit_for: Option<String>,
     icons: HashMap<String, egui::TextureHandle>,
     icon_checked: HashSet<String>,
+    mp_query: String,
+    mp_results: Shared<SearchResult>,
+    mp_busy: Arc<AtomicBool>,
+    mp_detail: Option<ModHit>,
+    mp_info: Shared<HashMap<String, MpInfo>>,
+    mp_info_requested: HashSet<String>,
+    mp_loaded: bool,
     dark: bool,
     theme_applied: bool,
     mod_version: Arc<AtomicUsize>,
@@ -314,7 +354,23 @@ impl App {
             edit_for: None,
             icons: HashMap::new(),
             icon_checked: HashSet::new(),
+            mp_query: String::new(),
+            mp_results: Arc::new(Mutex::new(None)),
+            mp_busy: Arc::new(AtomicBool::new(false)),
+            mp_detail: None,
+            mp_info: Arc::new(Mutex::new(HashMap::new())),
+            mp_info_requested: HashSet::new(),
+            mp_loaded: false,
             cf_key: read_cf_key(&data).unwrap_or_default(),
+            lang: read_lang(&data),
+            create_open: false,
+            cr_search: String::new(),
+            cr_version: String::new(),
+            cr_loader: 1,
+            cr_loader_version: String::new(),
+            cr_name: String::new(),
+            cr_name_auto: true,
+            cr_group: String::new(),
             dark: read_dark(&data),
             theme_applied: false,
             mod_version: Arc::new(AtomicUsize::new(0)),
@@ -465,6 +521,7 @@ impl App {
             "azure_client_id": id,
             "background": self.background,
             "dark": self.dark,
+            "lang": self.lang.code(),
             "curseforge_key": self.cf_key.trim(),
             "username": self.username.trim(),
             "memory": self.memory.trim(),
@@ -611,12 +668,21 @@ impl eframe::App for App {
         let mut save_id = false;
         let mut refetch = false;
         let mut search_in: Option<(String, bool)> = None;
+        let mut mp_search = false;
+        if self.view == View::Modpacks && !self.mp_loaded {
+            self.mp_loaded = true;
+            mp_search = true;
+        }
 
         // ---------- Barre supérieure ----------
         egui::TopBottomPanel::top("top").frame(frame_for(ctx, bg, dark, false)).show(ctx, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.heading("CrismiLauncher");
+                #[cfg(feature = "dev-tools")]
+                {
+                    ui.colored_label(RED, "DEV : hors ligne autorisé, ne pas distribuer");
+                }
                 ui.separator();
                 match &self.account {
                     Some(name) => {
@@ -647,13 +713,13 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.add_space(6.0);
                 let width = ui.available_width();
-                if icon_button(ui, Ico::Plus, "Nouvelle instance", egui::vec2(width - 24.0, 32.0), true).clicked()
+                if icon_button(ui, Ico::Plus, t(self.lang, "nav_new"), egui::vec2(width - 24.0, 32.0), true).clicked()
                 {
-                    self.view = View::NewInstance;
+                    self.create_open = true;
                 }
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    ui.strong("Instances");
+                    ui.strong(t(self.lang, "nav_instances"));
                     if refresh_button(ui).on_hover_text("Actualiser").clicked() {
                         self.refresh_instances();
                     }
@@ -664,7 +730,15 @@ impl eframe::App for App {
                     .id_salt("inst_list")
                     .max_height(list_height)
                     .show(ui, |ui| {
+                        let mut last_group = String::new();
                         for inst in self.instances.clone() {
+                            if inst.group != last_group {
+                                if !inst.group.is_empty() {
+                                    ui.add_space(4.0);
+                                    ui.weak(inst.group.clone());
+                                }
+                                last_group = inst.group.clone();
+                            }
                             let icon = self.instance_icon(ctx, &inst);
                             let selected = self.view == View::Instance
                                 && self.selected.as_deref() == Some(inst.name.as_str());
@@ -688,13 +762,18 @@ impl eframe::App for App {
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.add_space(6.0);
-                    if icon_select(ui, Ico::User, "Compte Microsoft", self.view == View::Account).clicked() {
-                        self.view = View::Account;
-                    }
-                    if icon_select(ui, Ico::Gear, "Paramètres", self.view == View::Settings).clicked() {
+                    if icon_select(ui, Ico::Gear, t(self.lang, "nav_settings"), self.view == View::Settings).clicked() {
                         self.view = View::Settings;
                     }
+                    if icon_select(ui, Ico::User, t(self.lang, "nav_account"), self.view == View::Account).clicked() {
+                        self.view = View::Account;
+                    }
+                    ui.weak(t(self.lang, "sec_account"));
                     ui.separator();
+                    if icon_select(ui, Ico::Folder, t(self.lang, "nav_modpacks"), self.view == View::Modpacks).clicked() {
+                        self.view = View::Modpacks;
+                    }
+                    ui.weak(t(self.lang, "sec_discover"));
                 });
             });
 
@@ -715,7 +794,7 @@ impl eframe::App for App {
                     ui.horizontal(|ui| {
                         ui.weak(format!("{} mod(s) sélectionné(s)", self.checked.len()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Annuler").clicked() {
+                            if ui.button(t(self.lang, "btn_cancel")).clicked() {
                                 self.checked.clear();
                                 self.detail = None;
                             }
@@ -735,6 +814,20 @@ impl eframe::App for App {
                 });
             }
         }
+
+        // ---------- Détail d'un modpack ----------
+        if self.view == View::Modpacks && self.mp_detail.is_some() {
+            egui::SidePanel::right("mp_detail")
+                .frame(frame_for(ctx, bg, dark, false))
+                .resizable(false)
+                .exact_width(400.0)
+                .show(ctx, |ui| {
+                    self.modpack_detail_view(ui, busy, &mut actions);
+                });
+        }
+
+        // ---------- Fenêtre de création d'instance ----------
+        self.create_dialog(ctx, busy, &mut actions);
 
         // ---------- Journal ----------
         egui::TopBottomPanel::bottom("log")
@@ -765,7 +858,7 @@ impl eframe::App for App {
                 View::Instance => match selected_info.clone() {
                     None => {
                         ui.add_space(40.0);
-                        ui.heading("Aucune instance sélectionnée");
+                        ui.heading(t(self.lang, "no_instance"));
                         ui.label("Choisis une instance à gauche, ou crée-en une avec « Nouvelle instance ».");
                     }
                     Some(inst) => {
@@ -773,9 +866,9 @@ impl eframe::App for App {
                         ui.weak(format!("Minecraft {} · {}", inst.version, inst.loader_label()));
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            ui.selectable_value(&mut self.tab, Tab::Play, RichText::new("Jouer").size(15.0));
-                            ui.selectable_value(&mut self.tab, Tab::Mods, RichText::new("Mods").size(15.0));
-                            ui.selectable_value(&mut self.tab, Tab::Config, RichText::new("Réglages").size(15.0));
+                            ui.selectable_value(&mut self.tab, Tab::Play, RichText::new(t(self.lang, "tab_play")).size(15.0));
+                            ui.selectable_value(&mut self.tab, Tab::Mods, RichText::new(t(self.lang, "tab_mods")).size(15.0));
+                            ui.selectable_value(&mut self.tab, Tab::Config, RichText::new(t(self.lang, "tab_config")).size(15.0));
                         });
                         ui.separator();
                         ui.add_space(6.0);
@@ -812,6 +905,10 @@ impl eframe::App for App {
                         self.account_view(ui, busy, &mut actions, &mut save_id, &snapshot);
                     });
                 }
+                View::Modpacks => {
+                    let results = self.mp_results.lock().unwrap().clone();
+                    self.modpacks_view(ui, busy, &results, &mut actions, &mut mp_search);
+                }
                 View::Settings => {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         self.settings_view(ui, &mut save_id);
@@ -847,6 +944,15 @@ impl eframe::App for App {
                 self.mod_version.clone(),
             );
         }
+        if mp_search {
+            self.mp_busy.store(true, Ordering::SeqCst);
+            search_modpacks(
+                self.cli.clone(),
+                self.mp_query.trim().to_string(),
+                self.mp_results.clone(),
+                self.mp_busy.clone(),
+            );
+        }
         for action in actions {
             self.start(action);
         }
@@ -872,11 +978,13 @@ impl App {
         ui.add_space(16.0);
 
         if is_running {
-            if icon_button(ui, Ico::Stop, "Arrêter", egui::vec2(200.0, 42.0), true).clicked() {
+            if icon_button(ui, Ico::Stop, t(self.lang, "btn_stop"), egui::vec2(200.0, 42.0), true).clicked() {
                 actions.push(Action::Stop(inst.name.clone()));
             }
-        } else if icon_button(ui, Ico::Play, "Jouer", egui::vec2(200.0, 42.0), true).clicked() {
+        } else if icon_button(ui, Ico::Play, t(self.lang, "btn_play"), egui::vec2(200.0, 42.0), true).clicked() {
+            #[allow(unused_mut)]
             let mut args = vec!["launch".into(), inst.name.clone()];
+            #[cfg(feature = "dev-tools")]
             if self.offline {
                 args.push("--offline".into());
             }
@@ -891,8 +999,11 @@ impl App {
         icon_label(ui, Ico::Info, "Un champ vide utilise le réglage global. Les réglages sont appliqués au prochain lancement.");
         ui.add_space(6.0);
         egui::Grid::new("inst_edit").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+            #[cfg(feature = "dev-tools")]
             icon_label(ui, Ico::Edit, "Pseudo");
+#[cfg(feature = "dev-tools")]
             ui.text_edit_singleline(&mut self.edit.username);
+#[cfg(feature = "dev-tools")]
             ui.end_row();
             ui.label("Mémoire (ex. 4G)");
             ui.text_edit_singleline(&mut self.edit.memory);
@@ -961,7 +1072,7 @@ impl App {
                 format!("Supprimer « {} » avec tous ses mods et sauvegardes ? Le cache partagé est conservé.", inst.name),
             );
             ui.horizontal(|ui| {
-                if ui.button("Annuler").clicked() {
+                if ui.button(t(self.lang, "btn_cancel")).clicked() {
                     self.confirm_delete = false;
                 }
                 if ui
@@ -984,15 +1095,18 @@ impl App {
 
     /// Paramètres généraux : lancement, données, identifiant Azure avancé.
     fn settings_view(&mut self, ui: &mut egui::Ui, save_id: &mut bool) {
-        ui.heading("Paramètres");
+        ui.heading(t(self.lang, "nav_settings"));
         ui.add_space(10.0);
 
-        ui.strong("Lancement");
+        ui.strong(t(self.lang, "section_launch"));
         ui.weak("Appliqués à chaque partie lancée depuis CrismiLauncher.");
         ui.add_space(4.0);
         egui::Grid::new("launch_settings").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+            #[cfg(feature = "dev-tools")]
             ui.label("Pseudo (hors ligne)");
+#[cfg(feature = "dev-tools")]
             ui.text_edit_singleline(&mut self.username);
+#[cfg(feature = "dev-tools")]
             ui.end_row();
             ui.label("Mémoire");
             ui.text_edit_singleline(&mut self.memory);
@@ -1001,23 +1115,35 @@ impl App {
             ui.text_edit_singleline(&mut self.java);
             ui.end_row();
         });
-        ui.checkbox(&mut self.offline, "Jouer hors ligne par défaut (sans compte Microsoft)");
+        #[cfg(feature = "dev-tools")]
+        ui.checkbox(&mut self.offline, "[dev] Jouer hors ligne (sans compte Microsoft)");
 
         ui.add_space(18.0);
-        ui.strong("Thème");
+        ui.strong(t(self.lang, "section_language"));
+        egui::ComboBox::from_id_salt("lang")
+            .selected_text(self.lang.name())
+            .show_ui(ui, |ui| {
+                for l in Lang::ALL {
+                    if ui.selectable_value(&mut self.lang, l, l.name()).changed() {
+                        *save_id = true;
+                    }
+                }
+            });
+        ui.add_space(18.0);
+        ui.strong(t(self.lang, "section_theme"));
         ui.horizontal(|ui| {
-            if ui.selectable_label(self.dark, "Sombre").clicked() && !self.dark {
+            if ui.selectable_label(self.dark, t(self.lang, "theme_dark")).clicked() && !self.dark {
                 self.dark = true;
                 *save_id = true;
             }
-            if ui.selectable_label(!self.dark, "Clair").clicked() && self.dark {
+            if ui.selectable_label(!self.dark, t(self.lang, "theme_light")).clicked() && self.dark {
                 self.dark = false;
                 *save_id = true;
             }
         });
 
         ui.add_space(18.0);
-        ui.strong("Fond d'écran");
+        ui.strong(t(self.lang, "section_bg"));
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("background")
                 .selected_text(BG_NAMES[self.background])
@@ -1037,16 +1163,17 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("Clé :");
             ui.add(egui::TextEdit::singleline(&mut self.cf_key).password(true).desired_width(340.0));
-            if icon_button(ui, Ico::Check, "Enregistrer", egui::Vec2::ZERO, true).clicked() {
+            if icon_button(ui, Ico::Check, t(self.lang, "btn_save"), egui::Vec2::ZERO, true).clicked() {
                 *save_id = true;
             }
         });
 
         ui.add_space(18.0);
-        ui.strong("Données");
+        ui.strong(t(self.lang, "section_data"));
         ui.weak(format!("Dossier : {}", self.data.display()));
 
         ui.add_space(18.0);
+        #[cfg(feature = "dev-tools")]
         ui.collapsing("Avancé : identifiant Azure personnalisé", |ui| {
             ui.horizontal(|ui| {
                 ui.label("Identifiant :");
@@ -1055,7 +1182,7 @@ impl App {
                         .desired_width(340.0)
                         .hint_text("vide = identifiant officiel"),
                 );
-                if icon_button(ui, Ico::Check, "Enregistrer", egui::Vec2::ZERO, true).clicked() {
+                if icon_button(ui, Ico::Check, t(self.lang, "btn_save"), egui::Vec2::ZERO, true).clicked() {
                     *save_id = true;
                 }
             });
@@ -1065,7 +1192,7 @@ impl App {
 
     /// Onglet Installer : version, loader et nom de la nouvelle instance.
     fn install_view(&mut self, ui: &mut egui::Ui, busy: bool, actions: &mut Vec<Action>, refetch: &mut bool) {
-        ui.heading("Nouvelle instance");
+        ui.heading(t(self.lang, "nav_new"));
         ui.add_space(6.0);
         egui::Grid::new("install_opts").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
             ui.label("Version de Minecraft");
@@ -1108,8 +1235,11 @@ impl App {
             ui.text_edit_singleline(&mut self.install_name);
             ui.end_row();
 
+            #[cfg(feature = "dev-tools")]
             ui.label("Pseudo");
+#[cfg(feature = "dev-tools")]
             ui.text_edit_singleline(&mut self.install_user);
+#[cfg(feature = "dev-tools")]
             ui.end_row();
         });
         ui.add_space(12.0);
@@ -1138,13 +1268,13 @@ impl App {
 
     /// Compte Microsoft : connexion et déconnexion.
     fn account_view(&mut self, ui: &mut egui::Ui, busy: bool, actions: &mut Vec<Action>, save_id: &mut bool, snapshot: &[String]) {
-        ui.heading("Compte Microsoft");
+        ui.heading(t(self.lang, "nav_account"));
         ui.add_space(8.0);
         match self.account.clone() {
             Some(name) => {
                 ui.colored_label(tone(ui, true), format!("● Connecté : {name}"));
                 ui.add_space(6.0);
-                if ui.add_enabled(!busy, egui::Button::new("Se déconnecter")).clicked() {
+                if ui.add_enabled(!busy, egui::Button::new(t(self.lang, "btn_logout"))).clicked() {
                     actions.push(Action::Cli(vec!["logout".into()]));
                 }
             }
@@ -1152,7 +1282,7 @@ impl App {
                 ui.label("○ Non connecté : les parties se lancent en hors ligne.");
                 ui.add_space(6.0);
                 let button = ui
-                    .add_enabled(!busy, egui::Button::new("Se connecter avec Microsoft"))
+                    .add_enabled(!busy, egui::Button::new(t(self.lang, "btn_login")))
                     .on_disabled_hover_text("Une tâche est déjà en cours");
                 if button.clicked() {
                     *save_id = true;
@@ -1229,7 +1359,7 @@ impl App {
                 ui.label("Installer par ID :");
                 ui.add(egui::TextEdit::singleline(&mut self.cf_id).desired_width(90.0).hint_text("ex. 238222"));
                 let id_ok = !self.cf_id.trim().is_empty() && self.cf_id.trim().chars().all(|c| c.is_ascii_digit());
-                if icon_button(ui, Ico::Download, "Installer", egui::Vec2::ZERO, !busy && id_ok).clicked() {
+                if icon_button(ui, Ico::Download, t(self.lang, "btn_install"), egui::Vec2::ZERO, !busy && id_ok).clicked() {
                     actions.push(Action::Cli(vec![
                         "mods".into(),
                         "add".into(),
@@ -1247,7 +1377,7 @@ impl App {
                     .hint_text("Rechercher un mod…"),
             );
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if icon_button(ui, Ico::Search, "Rechercher", egui::Vec2::ZERO, true).clicked() || enter {
+            if icon_button(ui, Ico::Search, t(self.lang, "btn_search"), egui::Vec2::ZERO, true).clicked() || enter {
                 *search_in = Some((inst.name.clone(), false));
             }
             ui.separator();
@@ -1336,7 +1466,7 @@ impl App {
                 if installed {
                     ui.colored_label(tone(ui, true), "✓ Installé");
                 } else {
-                    if icon_button(ui, Ico::Download, "Installer", egui::Vec2::ZERO, !busy).clicked() {
+                    if icon_button(ui, Ico::Download, t(self.lang, "btn_install"), egui::Vec2::ZERO, !busy).clicked() {
                         actions.push(Action::Cli(vec![
                             "mods".into(),
                             "add".into(),
@@ -1389,7 +1519,7 @@ impl App {
                         let text = RichText::new(file.clone());
                         ui.label(if enabled { text } else { text.weak() });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if icon_button(ui, Ico::Trash, "Supprimer", egui::Vec2::ZERO, !busy).clicked() {
+                            if icon_button(ui, Ico::Trash, t(self.lang, "btn_delete"), egui::Vec2::ZERO, !busy).clicked() {
                                 actions.push(Action::Cli(vec![
                                     "mods".into(),
                                     "remove".into(),
@@ -1545,6 +1675,7 @@ fn read_instances(data: &Path) -> Vec<InstanceInfo> {
                     let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
                     Some(InstanceInfo {
                         icon: v["icon"].as_str().unwrap_or("").to_string(),
+                        group: v["group"].as_str().unwrap_or("").to_string(),
                         name,
                         version: v["minecraft_version"].as_str().unwrap_or("?").to_string(),
                         loader: v["loader"].as_str().filter(|s| !s.is_empty()).unwrap_or("vanilla").to_string(),
@@ -1554,7 +1685,7 @@ fn read_instances(data: &Path) -> Vec<InstanceInfo> {
                 .collect()
         })
         .unwrap_or_default();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.sort_by(|a, b| (a.group.as_str(), a.name.as_str()).cmp(&(b.group.as_str(), b.name.as_str())));
     out
 }
 
@@ -1813,6 +1944,7 @@ fn push(log: &Log, line: String) {
 // ---------- Icônes dessinées (aucun fichier externe) ----------
 
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 enum Ico {
     Play,
     Stop,
@@ -2008,4 +2140,286 @@ fn icon_label(ui: &mut egui::Ui, kind: Ico, text: &str) {
         draw_icon(ui.painter(), kind, rect.center(), 14.0, col);
         ui.label(text);
     });
+}
+
+impl App {
+    /// Liste des modpacks : recherche et cartes.
+    fn modpacks_view(&mut self, ui: &mut egui::Ui, busy: bool, results: &SearchResult, actions: &mut Vec<Action>, search: &mut bool) {
+        ui.heading(t(self.lang, "nav_modpacks"));
+        icon_label(ui, Ico::Info, "Ensembles de mods prêts à jouer, depuis Modrinth. Chaque modpack crée sa propre instance.");
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.mp_query)
+                    .desired_width(380.0)
+                    .hint_text("Rechercher un modpack…"),
+            );
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if icon_button(ui, Ico::Search, t(self.lang, "btn_search"), egui::Vec2::ZERO, true).clicked() || enter {
+                *search = true;
+            }
+            if self.mp_busy.load(Ordering::SeqCst) {
+                ui.spinner();
+            }
+        });
+        if let Some(Err(e)) = results {
+            ui.colored_label(tone(ui, false), e.clone());
+        }
+        let hits: Vec<ModHit> = match results {
+            Some(Ok(h)) => h.clone(),
+            _ => Vec::new(),
+        };
+        ui.add_space(6.0);
+        ui.separator();
+        if hits.is_empty() && !self.mp_busy.load(Ordering::SeqCst) {
+            ui.weak("Aucun modpack pour le moment.");
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("mp_cards")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let columns = ((ui.available_width() / 292.0).floor() as usize).max(1);
+                for row in hits.chunks(columns) {
+                    ui.horizontal_top(|ui| {
+                        for hit in row {
+                            self.modpack_card(ui, busy, actions, hit);
+                        }
+                    });
+                }
+            });
+    }
+
+    /// Une carte de modpack : icône, titre, téléchargements, actions.
+    fn modpack_card(&mut self, ui: &mut egui::Ui, busy: bool, actions: &mut Vec<Action>, hit: &ModHit) {
+        let tex = self.texture(hit.icon_url.as_deref());
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(270.0);
+                ui.horizontal_top(|ui| {
+                    picture(ui, tex.as_ref(), &hit.title, 56.0);
+                    ui.vertical(|ui| {
+                        if ui.link(RichText::new(truncate(&hit.title, 26)).strong()).clicked() {
+                            self.mp_detail = Some(hit.clone());
+                        }
+                        ui.weak(format!("{} téléchargements", fmt_count(hit.downloads)));
+                    });
+                });
+                ui.label(truncate(&hit.description, 120));
+                ui.horizontal(|ui| {
+                    if icon_button(ui, Ico::Download, t(self.lang, "btn_install"), egui::Vec2::ZERO, !busy).clicked() {
+                        actions.push(Action::Cli(vec![
+                            "modpack".into(),
+                            "install".into(),
+                            hit.project_id.clone(),
+                            "--name".into(),
+                            hit.title.clone(),
+                        ]));
+                    }
+                    if ui.small_button("Détails").clicked() {
+                        self.mp_detail = Some(hit.clone());
+                    }
+                });
+            });
+        });
+        ui.add_space(6.0);
+    }
+
+    /// Panneau droit : description, contenu (mods et icônes) et installation.
+    fn modpack_detail_view(&mut self, ui: &mut egui::Ui, busy: bool, actions: &mut Vec<Action>) {
+        let Some(hit) = self.mp_detail.clone() else { return };
+        let pid = hit.project_id.clone();
+        if self.mp_info_requested.insert(pid.clone()) {
+            fetch_modpack_info(self.cli.clone(), pid.clone(), self.mp_info.clone());
+        }
+        let info = self.mp_info.lock().unwrap().get(&pid).cloned();
+        let tex = self.texture(hit.icon_url.as_deref());
+
+        ui.horizontal(|ui| {
+            picture(ui, tex.as_ref(), &hit.title, 72.0);
+            ui.vertical(|ui| {
+                ui.heading(hit.title.clone());
+                ui.weak(format!("{} téléchargements", fmt_count(hit.downloads)));
+                if !hit.slug.is_empty() {
+                    ui.hyperlink_to("Voir sur Modrinth", format!("https://modrinth.com/modpack/{}", hit.slug));
+                }
+            });
+        });
+        ui.add_space(6.0);
+        if icon_button(ui, Ico::Download, "Installer ce modpack", egui::Vec2::ZERO, !busy).clicked() {
+            actions.push(Action::Cli(vec![
+                "modpack".into(),
+                "install".into(),
+                pid.clone(),
+                "--name".into(),
+                hit.title.clone(),
+            ]));
+        }
+        ui.separator();
+
+        egui::ScrollArea::vertical()
+            .id_salt("mp_detail_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| match &info {
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Chargement du contenu…");
+                    });
+                    ui.label(hit.description.clone());
+                }
+                Some(i) => {
+                    if i.body.trim().is_empty() {
+                        ui.label(hit.description.clone());
+                    } else {
+                        CommonMarkViewer::new().show(ui, &mut self.md_cache, &i.body);
+                    }
+                    ui.add_space(10.0);
+                    ui.strong(format!("Mods inclus ({})", i.mods.len()));
+                    for m in &i.mods {
+                        ui.horizontal(|ui| {
+                            let t = self.texture(m.icon_url.as_deref());
+                            picture(ui, t.as_ref(), &m.title, 28.0);
+                            ui.label(m.title.clone());
+                        });
+                    }
+                }
+            });
+    }
+}
+
+/// Recherche de modpacks via le CLI.
+fn search_modpacks(cli: PathBuf, query: String, store: Shared<SearchResult>, busy: Arc<AtomicBool>) {
+    thread::spawn(move || {
+        let out = Command::new(&cli)
+            .args(["modpack", "search", query.as_str(), "--json"])
+            .output();
+        let result = match out {
+            Ok(o) if o.status.success() => {
+                serde_json::from_slice::<Vec<ModHit>>(&o.stdout).map_err(|e| format!("réponse illisible : {e}"))
+            }
+            Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+            Err(e) => Err(format!("impossible de lancer le CLI : {e}")),
+        };
+        *store.lock().unwrap() = Some(result);
+        busy.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Description et liste des mods d'un modpack, via le CLI.
+fn fetch_modpack_info(cli: PathBuf, project: String, store: Shared<HashMap<String, MpInfo>>) {
+    thread::spawn(move || {
+        let info = Command::new(&cli)
+            .args(["modpack", "info", project.as_str(), "--json"])
+            .output()
+            .ok()
+            .and_then(|o| serde_json::from_slice::<MpInfo>(&o.stdout).ok())
+            .unwrap_or_default();
+        store.lock().unwrap().insert(project, info);
+    });
+}
+
+fn read_lang(data: &Path) -> Lang {
+    std::fs::read(data.join("config.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v["lang"].as_str().map(Lang::from_code))
+        .unwrap_or(Lang::Fr)
+}
+
+impl App {
+    /// Création d'instance, sur le modèle de Prism : version, loader, nom et groupe.
+    fn create_dialog(&mut self, ctx: &egui::Context, busy: bool, actions: &mut Vec<Action>) {
+        if !self.create_open {
+            return;
+        }
+        let mut open = self.create_open;
+        let mut create = false;
+        egui::Window::new(t(self.lang, "create_title"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(720.0)
+            .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(300.0);
+                        ui.strong(t(self.lang, "create_version"));
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.cr_search).hint_text(t(self.lang, "btn_search")).desired_width(170.0));
+                            if ui.checkbox(&mut self.show_snapshots, "Snapshots").changed() {
+                                fetch_versions(self.cli.clone(), self.versions.clone(), self.show_snapshots);
+                            }
+                        });
+                        let query = self.cr_search.trim().to_lowercase();
+                        let versions = self.versions.lock().unwrap().clone();
+                        egui::ScrollArea::vertical()
+                            .id_salt("cr_versions")
+                            .max_height(340.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                for v in versions.iter().filter(|v| query.is_empty() || v.to_lowercase().contains(&query)) {
+                                    if ui.selectable_label(self.cr_version == *v, v.as_str()).clicked() {
+                                        self.cr_version = v.clone();
+                                    }
+                                }
+                            });
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.set_width(340.0);
+                        ui.strong(t(self.lang, "create_loader"));
+                        for (i, l) in LOADERS.iter().enumerate() {
+                            if ui.radio_value(&mut self.cr_loader, i, *l).changed() {
+                                self.cr_loader_version.clear();
+                            }
+                        }
+                        ui.add_space(8.0);
+                        ui.label(t(self.lang, "create_loader_version"));
+                        ui.add(egui::TextEdit::singleline(&mut self.cr_loader_version).desired_width(200.0));
+                        ui.add_space(8.0);
+                        // Nom proposé automatiquement tant que l'utilisateur ne l'a pas modifié
+                        if self.cr_name_auto {
+                            self.cr_name = if self.cr_version.is_empty() {
+                                String::new()
+                            } else {
+                                format!("{} {}", self.cr_version, LOADERS[self.cr_loader])
+                            };
+                        }
+                        ui.label(t(self.lang, "create_name"));
+                        if ui.add(egui::TextEdit::singleline(&mut self.cr_name).desired_width(240.0)).changed() {
+                            self.cr_name_auto = false;
+                        }
+                        ui.label(t(self.lang, "create_group"));
+                        ui.add(egui::TextEdit::singleline(&mut self.cr_group).desired_width(240.0));
+                        ui.add_space(12.0);
+                        let ready = !busy && !self.cr_version.trim().is_empty() && !self.cr_name.trim().is_empty();
+                        if icon_button(ui, Ico::Plus, t(self.lang, "create_button"), egui::vec2(220.0, 36.0), ready).clicked() {
+                            create = true;
+                        }
+                    });
+                });
+            });
+        self.create_open = open;
+        if create {
+            let name = self.cr_name.trim().to_string();
+            let mut args: Vec<String> = vec![
+                "install".into(),
+                self.cr_version.trim().to_string(),
+                "--name".into(),
+                name,
+                "--loader".into(),
+                LOADERS[self.cr_loader].into(),
+            ];
+            if !self.cr_loader_version.trim().is_empty() {
+                args.push("--loader-version".into());
+                args.push(self.cr_loader_version.trim().into());
+            }
+            if !self.cr_group.trim().is_empty() {
+                args.push("--group".into());
+                args.push(self.cr_group.trim().into());
+            }
+            actions.push(Action::Cli(args));
+            self.create_open = false;
+            self.cr_name_auto = true;
+        }
+    }
 }

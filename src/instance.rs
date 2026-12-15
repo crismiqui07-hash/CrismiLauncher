@@ -37,6 +37,9 @@ pub struct InstanceMeta {
     /// Icône copiée dans le dossier de l'instance
     #[serde(default)]
     pub icon: String,
+    /// Groupe d'affichage (ex. « Survie », « Créatif »)
+    #[serde(default)]
+    pub group: String,
 }
 
 pub struct Instance {
