@@ -47,20 +47,6 @@ Modpacks (Modrinth `.mrpack`) create an instance with their own mods and files.
 Public builds do not have an offline mode and do not fall back to an offline profile when sign-in
 fails. Without a verified account, the game does not start.
 
-Development builds (`cargo build --features dev-tools`) include an offline mode and a custom client
-identifier for testing. These options do not exist in public builds: they are compiled out, not
-just hidden, so they cannot be enabled by a flag, an environment variable or a configuration file.
-
-## Development build (not for distribution)
-
-A separate development build, named **CrismiLauncher DEV**, keeps the offline mode for testing
-without an account. It is built with the `dev-tools` feature and shows a red warning banner.
-
-    ./build-appimage.sh --dev            # AppImage: CrismiLauncher-DEV-<version>-x86_64.AppImage
-    cargo build --release --features dev-tools
-
-Do not distribute the development build publicly. It can launch the game without ownership checks.
-
 ## Skins, capes and game assets
 
 CrismiLauncher does not add capes, does not modify skins and does not redistribute Minecraft
@@ -97,3 +83,4 @@ Translation coverage is partial: some messages, including command-line output, a
   tested end to end on every version.
 - Entitlement signatures are not yet verified cryptographically (see docs/MOJANG_APPID_REVIEW.md).
 - Native libraries of very old Minecraft versions are not extracted.
+
