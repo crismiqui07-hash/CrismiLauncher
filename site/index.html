@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrismiLauncher : le lanceur Minecraft rapide</title>
+<meta name="description" content="CrismiLauncher : lanceur Minecraft rapide. Mods, modpacks, resource packs, shaders et OptiFine, avec un installeur graphique pour Windows et Linux.">
+<link rel="icon" href="assets/logo.png">
+<style>
+  :root { --bg:#0b0d13; --panel:#13161f; --card:#1a1e2a; --line:#262c3d; --text:#e6e9f2; --weak:#8a93a8; --acc:#7c7aff; --acc2:#5ee6eb; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin:0; font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: radial-gradient(1200px 600px at 70% -10%, #241f5c 0%, transparent 60%), var(--bg); color: var(--text); line-height: 1.55; }
+  a { color: var(--acc2); text-decoration: none; }
+  header { display:flex; align-items:center; justify-content:space-between; padding: 18px 6vw; position: sticky; top:0; backdrop-filter: blur(10px); background: rgba(11,13,19,.7); border-bottom: 1px solid var(--line); z-index: 10; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; color: var(--text); }
+  .brand img { width:34px; height:34px; animation: float 4s ease-in-out infinite; }
+  nav a { color: var(--weak); margin-left: 22px; font-size: 15px; transition: color .2s; }
+  nav a:hover { color: var(--text); }
+  .hero { display:grid; grid-template-columns: 1.1fr .9fr; gap: 40px; align-items:center; padding: 90px 6vw 60px; }
+  .hero h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.08; margin: 0 0 18px; letter-spacing: -.02em; }
+  .hero h1 span { background: linear-gradient(90deg, var(--acc), var(--acc2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero p { color: var(--weak); font-size: 19px; max-width: 560px; }
+  .hero-art { display:flex; justify-content:center; }
+  .hero-art img { width: min(380px, 80%); animation: float 5s ease-in-out infinite; filter: drop-shadow(0 30px 60px rgba(124,122,255,.35)); }
+  @keyframes float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
+  .fade { opacity:0; transform: translateY(18px); transition: opacity .7s ease, transform .7s ease; }
+  .fade.in { opacity:1; transform: none; }
+  .buttons { display:flex; gap: 14px; flex-wrap: wrap; margin-top: 30px; }
+  .btn { display:inline-flex; align-items:center; gap:10px; padding: 14px 22px; border-radius: 12px; font-weight: 600; color: #fff; background: var(--acc); transition: transform .2s, box-shadow .2s, background .2s; box-shadow: 0 8px 24px rgba(124,122,255,.25); }
+  .btn:hover { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(124,122,255,.4); background: #9190ff; }
+  .btn.ghost { background: transparent; border: 1px solid var(--line); box-shadow: none; color: var(--text); }
+  .btn.ghost:hover { border-color: var(--acc); background: rgba(124,122,255,.08); }
+  .note { color: var(--weak); font-size: 14px; margin-top: 14px; }
+  section { padding: 56px 6vw; }
+  section h2 { font-size: 30px; margin: 0 0 10px; }
+  section > p.lead { color: var(--weak); margin: 0 0 30px; max-width: 700px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px,1fr)); gap: 18px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; transition: transform .25s, border-color .25s, box-shadow .25s; }
+  .card:hover { transform: translateY(-4px); border-color: rgba(124,122,255,.6); box-shadow: 0 16px 40px rgba(0,0,0,.35); }
+  .card h3 { margin: 0 0 8px; font-size: 18px; }
+  .card p { margin: 0; color: var(--weak); font-size: 15px; }
+  .ico { width:42px; height:42px; border-radius: 12px; display:flex; align-items:center; justify-content:center; background: rgba(124,122,255,.15); color: var(--acc); font-size: 20px; margin-bottom: 14px; }
+  .steps { counter-reset: s; display:grid; grid-template-columns: repeat(auto-fit, minmax(220px,1fr)); gap: 18px; }
+  .step { position: relative; padding: 22px 22px 22px 70px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+  .step::before { counter-increment: s; content: counter(s); position:absolute; left:20px; top:20px; width:36px; height:36px; border-radius:50%; display:flex; align-items:center; justify-content:center; background: linear-gradient(135deg, var(--acc), var(--acc2)); color:#0b0d13; font-weight:800; }
+  .step h3 { margin: 0 0 6px; font-size: 17px; }
+  .step p { margin:0; color: var(--weak); font-size: 15px; }
+  .downloads { display:grid; grid-template-columns: repeat(auto-fit, minmax(280px,1fr)); gap: 18px; }
+  .dl { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
+  .dl h3 { margin: 0 0 6px; }
+  .dl p { color: var(--weak); margin: 0 0 16px; font-size: 15px; }
+  .version { color: var(--acc2); font-weight: 600; }
+  footer { padding: 34px 6vw; border-top: 1px solid var(--line); color: var(--weak); font-size: 14px; display:flex; justify-content:space-between; flex-wrap: wrap; gap: 12px; }
+  .warn { background: rgba(255,206,92,.08); border: 1px solid rgba(255,206,92,.35); border-radius: 12px; padding: 14px 16px; color: #ffd98a; font-size: 14px; margin-top: 18px; }
+  @media (max-width: 800px) { .hero { grid-template-columns: 1fr; padding-top: 50px; } .hero-art { order:-1; } nav { display:none; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } .fade { opacity:1; transform:none; } }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="#"><img src="assets/logo.png" alt=""> CrismiLauncher</a>
+  <nav>
+    <a href="#fonctions">Fonctions</a>
+    <a href="#installation">Installation</a>
+    <a href="#telechargement">Télécharger</a>
+  </nav>
+</header>
+
+<div class="hero">
+  <div>
+    <h1>Un lanceur Minecraft <span>rapide</span> et soigné</h1>
+    <p>Crée tes instances, installe Fabric, Quilt, Forge ou NeoForge, ajoute des mods, des packs de textures et des shaders, et lance le jeu en un clic.</p>
+    <div class="buttons">
+      <a class="btn" href="#telechargement">Télécharger <span class="version" id="ver"></span></a>
+      <a class="btn ghost" href="#fonctions">Découvrir</a>
+    </div>
+    <p class="note">Gratuit · Open source · Windows et Linux</p>
+  </div>
+  <div class="hero-art"><img src="assets/logo.svg" alt="Mascotte de CrismiLauncher"></div>
+</div>
+
+<section id="fonctions">
+  <h2 class="fade">Tout ce dont tu as besoin</h2>
+  <p class="lead fade">Un seul endroit pour gérer tes instances, les mods, les packs et OptiFine.</p>
+  <div class="grid">
+    <div class="card fade"><div class="ico">⚡</div><h3>Démarrage rapide</h3><p>Une interface fluide, des téléchargements parallèles et un cache partagé entre les instances.</p></div>
+    <div class="card fade"><div class="ico">🧩</div><h3>Mods et modpacks</h3><p>Recherche sur Modrinth et CurseForge, installation des dépendances et des modpacks en un clic.</p></div>
+    <div class="card fade"><div class="ico">🎨</div><h3>Packs et shaders</h3><p>Des suggestions adaptées à ta version de Minecraft, et l'installation directe dans l'instance.</p></div>
+    <div class="card fade"><div class="ico">👁</div><h3>OptiFine</h3><p>Ouvre la page officielle, puis importe le jar téléchargé : le lanceur le retrouve tout seul.</p></div>
+    <div class="card fade"><div class="ico">☕</div><h3>Java intégré</h3><p>Temurin, GraalVM ou Oracle : l'installeur configure la bonne version pour chaque Minecraft.</p></div>
+    <div class="card fade"><div class="ico">🗂</div><h3>Gestion d'instances</h3><p>Filtre, groupes, menu contextuel : lancer, ouvrir le dossier, dupliquer ou supprimer.</p></div>
+  </div>
+</section>
+
+<section id="installation">
+  <h2 class="fade">Installation en trois étapes</h2>
+  <p class="lead fade">L'installeur fait le reste : aucun réglage technique à faire.</p>
+  <div class="steps">
+    <div class="step fade"><h3>Télécharge</h3><p>Choisis l'installeur pour ton système ci-dessous.</p></div>
+    <div class="step fade"><h3>Choisis Java</h3><p>Garde Temurin recommandé, puis coche les versions souhaitées.</p></div>
+    <div class="step fade"><h3>Lance le jeu</h3><p>Crée une instance, clique sur Jouer. C'est tout.</p></div>
+  </div>
+</section>
+
+<section id="telechargement">
+  <h2 class="fade">Télécharger</h2>
+  <p class="lead fade">Les fichiers viennent des versions publiées sur GitHub.</p>
+  <div class="downloads">
+    <div class="dl fade">
+      <h3>Windows</h3>
+      <p>Installeur graphique (.exe).</p>
+      <a class="btn" href="https://github.com/crismiqui07-hash/crismilauncher/releases/latest/download/CrismiLauncher-Setup-windows-x86_64.exe">Télécharger pour Windows</a>
+      <div class="warn">Windows peut afficher un avertissement SmartScreen : l'installeur n'est pas encore signé. Clique sur « Informations complémentaires », puis « Exécuter quand même ».</div>
+    </div>
+    <div class="dl fade">
+      <h3>Linux</h3>
+      <p>Installeur graphique (x86_64). Rends-le exécutable avant de le lancer.</p>
+      <a class="btn" href="https://github.com/crismiqui07-hash/crismilauncher/releases/latest/download/CrismiLauncher-Setup-linux-x86_64">Télécharger pour Linux</a>
+      <p class="note">Commande : chmod +x CrismiLauncher-Setup-linux-x86_64</p>
+    </div>
+  </div>
+  <p class="note fade">Toutes les versions et les notes de sortie : <a href="https://github.com/crismiqui07-hash/crismilauncher/releases">GitHub Releases</a>.</p>
+</section>
+
+<footer>
+  <span>CrismiLauncher · projet indépendant, non affilié à Mojang Studios ni à Microsoft.</span>
+  <span><a href="https://github.com/crismiqui07-hash/crismilauncher">Code source</a></span>
+</footer>
+
+<script>
+  // Remplace crismiqui07-hash/crismilauncher par ton dépôt GitHub (ex. crismiqui/crismilauncher)
+  const REPO = "crismiqui07-hash/crismilauncher";
+  fetch("https://api.github.com/repos/" + REPO + "/releases/latest")
+    .then(r => r.ok ? r.json() : null)
+    .then(d => { if (d && d.tag_name) document.getElementById("ver").textContent = d.tag_name; })
+    .catch(() => {});
+
+  // Apparition au défilement
+  const io = new IntersectionObserver(entries => {
+    entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
+  }, { threshold: 0.12 });
+  document.querySelectorAll(".fade").forEach(el => io.observe(el));
+</script>
+</body>
+</html>

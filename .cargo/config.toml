@@ -1,0 +1,6 @@
+# Windows (chaîne MSVC) : intègre le runtime Visual C++ dans les .exe.
+# Sans cela, les programmes exigent vcruntime140.dll, absent sur beaucoup de PC
+# (« VCRUNTIME140.dll introuvable » au lancement de l'installeur ou du lanceur).
+# Les DLL de Windows (UCRT) restent dynamiques : elles font partie de Windows 10 et 11.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

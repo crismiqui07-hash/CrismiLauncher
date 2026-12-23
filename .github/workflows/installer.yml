@@ -1,0 +1,105 @@
+# Construit les installeurs graphiques de CrismiLauncher.
+#   Windows : CrismiLauncher-Setup-windows-x86_64.exe (compilé nativement, MSVC)
+#   Linux   : CrismiLauncher-Setup-linux-x86_64
+# Lancement : onglet Actions > Build installers > Run workflow.
+# Un tag v* (ex. v0.1.0) lance aussi le build ET publie une release GitHub avec les deux fichiers.
+name: Build installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+      - name: Compiler le lanceur et son interface
+        run: cargo build --release --bins
+      - name: Vérifier les dépendances (aucun runtime Visual C++ externe)
+        shell: pwsh
+        run: |
+          foreach ($f in @("target/release/crismilauncher.exe", "target/release/crismilauncher-gui.exe")) {
+            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $f).Path))
+            if ($text -match "VCRUNTIME140|MSVCP140") { throw "$f dépend encore du runtime Visual C++" }
+            Write-Host "OK : $f ne dépend que de Windows"
+          }
+      - name: Test de démarrage du lanceur
+        shell: pwsh
+        run: |
+          & target/release/crismilauncher.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "le lanceur ne démarre pas (code $LASTEXITCODE)" }
+      - name: Embarquer le lanceur dans l'installeur
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force installer/payload/windows | Out-Null
+          Copy-Item target/release/crismilauncher.exe installer/payload/windows/
+          Copy-Item target/release/crismilauncher-gui.exe installer/payload/windows/
+      - name: Compiler l'installeur graphique
+        run: cargo build --release --features installer --bin crismilauncher-setup
+      - name: Vérifier l'installeur
+        shell: pwsh
+        run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path "target/release/crismilauncher-setup.exe").Path))
+          if ($text -match "VCRUNTIME140|MSVCP140") { throw "l'installeur dépend encore du runtime Visual C++" }
+          Write-Host "OK : l'installeur est autonome"
+      - name: Préparer le fichier de release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/crismilauncher-setup.exe dist/CrismiLauncher-Setup-windows-x86_64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CrismiLauncher-Setup-windows-x86_64
+          path: dist/CrismiLauncher-Setup-windows-x86_64.exe
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+      - name: Compiler le lanceur et son interface
+        run: cargo build --release --bins
+      - name: Embarquer le lanceur dans l'installeur
+        run: |
+          mkdir -p installer/payload/linux
+          cp target/release/crismilauncher target/release/crismilauncher-gui installer/payload/linux/
+      - name: Compiler l'installeur graphique
+        run: cargo build --release --features installer --bin crismilauncher-setup
+      - name: Préparer le fichier de release
+        run: |
+          mkdir -p dist
+          cp target/release/crismilauncher-setup dist/CrismiLauncher-Setup-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CrismiLauncher-Setup-linux-x86_64
+          path: dist/CrismiLauncher-Setup-linux-x86_64
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publier la release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            files/CrismiLauncher-Setup-windows-x86_64.exe
+            files/CrismiLauncher-Setup-linux-x86_64

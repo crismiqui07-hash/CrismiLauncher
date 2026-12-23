@@ -1,0 +1,50 @@
+# Compile CrismiLauncher pour Windows sur une machine Windows de GitHub.
+# Onglet Actions → Build Windows → Run workflow.
+#   dev = false : version publique (CrismiLauncher-windows)
+#   dev = true  : version DEV avec hors ligne, à ne jamais distribuer (CrismiLauncher-DEV-windows)
+name: Build Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      dev:
+        description: "Compiler la version DEV (hors ligne autorisé, ne pas distribuer)"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      FEATURES: ${{ inputs.dev && '--features dev-tools' || '' }}
+      ARTIFACT: ${{ inputs.dev && 'CrismiLauncher-DEV-windows' || 'CrismiLauncher-windows' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Vérification rapide
+        run: cargo check --bins $env:FEATURES
+
+      - name: Compiler en release
+        run: cargo build --release --bins $env:FEATURES
+
+      - name: Préparer le dossier de livraison
+        run: |
+          mkdir dist
+          copy target\release\crismilauncher-gui.exe dist\
+          copy target\release\crismilauncher.exe dist\
+          copy README.md dist\
+
+      - name: Publier l'archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: dist/
