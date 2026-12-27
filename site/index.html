@@ -3,144 +3,869 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CrismiLauncher : le lanceur Minecraft rapide</title>
-<meta name="description" content="CrismiLauncher : lanceur Minecraft rapide. Mods, modpacks, resource packs, shaders et OptiFine, avec un installeur graphique pour Windows et Linux.">
+<title>CrismiLauncher · le lanceur Minecraft rapide et soigné</title>
+<meta name="description" content="CrismiLauncher : lanceur Minecraft gratuit et open source. Instances, mods, modpacks, packs, shaders, OptiFine et Java intégré, avec un installeur graphique pour Windows et Linux.">
+<meta property="og:title" content="CrismiLauncher · le lanceur Minecraft rapide">
+<meta property="og:description" content="Gratuit, open source, sans publicité. Instances, mods, packs, shaders, OptiFine et Java intégré.">
+<meta property="og:url" content="https://crismiqui07-hash.github.io/CrismiLauncher/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:image" content="https://crismiqui07-hash.github.io/CrismiLauncher/assets/screenshot-home.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="CrismiLauncher · le lanceur Minecraft rapide">
+<meta name="twitter:image" content="https://crismiqui07-hash.github.io/CrismiLauncher/assets/screenshot-home.jpg">
+<link rel="canonical" href="https://crismiqui07-hash.github.io/CrismiLauncher/">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "CrismiLauncher",
+  "applicationCategory": "GameApplication",
+  "operatingSystem": "Windows 10, Windows 11, Linux",
+  "description": "Lanceur Minecraft gratuit et open source : instances, mods, modpacks, packs, shaders, OptiFine, serveurs et Java intégré.",
+  "url": "https://crismiqui07-hash.github.io/CrismiLauncher/",
+  "image": "https://crismiqui07-hash.github.io/CrismiLauncher/assets/screenshot-home.jpg",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
+  "license": "https://github.com/crismiqui07-hash/CrismiLauncher"
+}
+</script>
+<meta name="theme-color" content="#0b0d14">
 <link rel="icon" href="assets/logo.png">
 <style>
-  :root { --bg:#0b0d13; --panel:#13161f; --card:#1a1e2a; --line:#262c3d; --text:#e6e9f2; --weak:#8a93a8; --acc:#7c7aff; --acc2:#5ee6eb; }
+  :root {
+    --bg: #0b0d14; --bg2: #11141e; --panel: #151927; --card: #181d2c; --line: #262d42;
+    --text: #e8ebf5; --weak: #97a0b8; --acc: #7c7aff; --acc2: #5ee6eb; --acc3: #c77dff;
+    --ok: #6ee7a0; --warn: #ffd27a;
+    --radius: 20px;
+  }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
-  body { margin:0; font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: radial-gradient(1200px 600px at 70% -10%, #241f5c 0%, transparent 60%), var(--bg); color: var(--text); line-height: 1.55; }
-  a { color: var(--acc2); text-decoration: none; }
-  header { display:flex; align-items:center; justify-content:space-between; padding: 18px 6vw; position: sticky; top:0; backdrop-filter: blur(10px); background: rgba(11,13,19,.7); border-bottom: 1px solid var(--line); z-index: 10; }
-  .brand { display:flex; align-items:center; gap:10px; font-weight:700; color: var(--text); }
-  .brand img { width:34px; height:34px; animation: float 4s ease-in-out infinite; }
-  nav a { color: var(--weak); margin-left: 22px; font-size: 15px; transition: color .2s; }
-  nav a:hover { color: var(--text); }
-  .hero { display:grid; grid-template-columns: 1.1fr .9fr; gap: 40px; align-items:center; padding: 90px 6vw 60px; }
-  .hero h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.08; margin: 0 0 18px; letter-spacing: -.02em; }
-  .hero h1 span { background: linear-gradient(90deg, var(--acc), var(--acc2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .hero p { color: var(--weak); font-size: 19px; max-width: 560px; }
-  .hero-art { display:flex; justify-content:center; }
-  .hero-art img { width: min(380px, 80%); animation: float 5s ease-in-out infinite; filter: drop-shadow(0 30px 60px rgba(124,122,255,.35)); }
-  @keyframes float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
-  .fade { opacity:0; transform: translateY(18px); transition: opacity .7s ease, transform .7s ease; }
-  .fade.in { opacity:1; transform: none; }
-  .buttons { display:flex; gap: 14px; flex-wrap: wrap; margin-top: 30px; }
-  .btn { display:inline-flex; align-items:center; gap:10px; padding: 14px 22px; border-radius: 12px; font-weight: 600; color: #fff; background: var(--acc); transition: transform .2s, box-shadow .2s, background .2s; box-shadow: 0 8px 24px rgba(124,122,255,.25); }
-  .btn:hover { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(124,122,255,.4); background: #9190ff; }
-  .btn.ghost { background: transparent; border: 1px solid var(--line); box-shadow: none; color: var(--text); }
-  .btn.ghost:hover { border-color: var(--acc); background: rgba(124,122,255,.08); }
-  .note { color: var(--weak); font-size: 14px; margin-top: 14px; }
-  section { padding: 56px 6vw; }
-  section h2 { font-size: 30px; margin: 0 0 10px; }
-  section > p.lead { color: var(--weak); margin: 0 0 30px; max-width: 700px; }
-  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px,1fr)); gap: 18px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; transition: transform .25s, border-color .25s, box-shadow .25s; }
-  .card:hover { transform: translateY(-4px); border-color: rgba(124,122,255,.6); box-shadow: 0 16px 40px rgba(0,0,0,.35); }
-  .card h3 { margin: 0 0 8px; font-size: 18px; }
-  .card p { margin: 0; color: var(--weak); font-size: 15px; }
-  .ico { width:42px; height:42px; border-radius: 12px; display:flex; align-items:center; justify-content:center; background: rgba(124,122,255,.15); color: var(--acc); font-size: 20px; margin-bottom: 14px; }
-  .steps { counter-reset: s; display:grid; grid-template-columns: repeat(auto-fit, minmax(220px,1fr)); gap: 18px; }
-  .step { position: relative; padding: 22px 22px 22px 70px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
-  .step::before { counter-increment: s; content: counter(s); position:absolute; left:20px; top:20px; width:36px; height:36px; border-radius:50%; display:flex; align-items:center; justify-content:center; background: linear-gradient(135deg, var(--acc), var(--acc2)); color:#0b0d13; font-weight:800; }
-  .step h3 { margin: 0 0 6px; font-size: 17px; }
-  .step p { margin:0; color: var(--weak); font-size: 15px; }
-  .downloads { display:grid; grid-template-columns: repeat(auto-fit, minmax(280px,1fr)); gap: 18px; }
-  .dl { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
-  .dl h3 { margin: 0 0 6px; }
-  .dl p { color: var(--weak); margin: 0 0 16px; font-size: 15px; }
-  .version { color: var(--acc2); font-weight: 600; }
-  footer { padding: 34px 6vw; border-top: 1px solid var(--line); color: var(--weak); font-size: 14px; display:flex; justify-content:space-between; flex-wrap: wrap; gap: 12px; }
-  .warn { background: rgba(255,206,92,.08); border: 1px solid rgba(255,206,92,.35); border-radius: 12px; padding: 14px 16px; color: #ffd98a; font-size: 14px; margin-top: 18px; }
-  @media (max-width: 800px) { .hero { grid-template-columns: 1fr; padding-top: 50px; } .hero-art { order:-1; } nav { display:none; } }
-  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } .fade { opacity:1; transform:none; } }
+  body {
+    margin: 0; color: var(--text); background: var(--bg);
+    font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6; overflow-x: hidden;
+  }
+  a { color: inherit; text-decoration: none; }
+  img { display: block; max-width: 100%; }
+  .wrap { width: min(1180px, 92vw); margin: 0 auto; }
+
+  /* Fond animé : halos et grille discrète */
+  .bg-fx { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+  .bg-fx::before, .bg-fx::after {
+    content: ""; position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%;
+    filter: blur(90px); opacity: .32; animation: drift 22s ease-in-out infinite alternate;
+  }
+  .bg-fx::before { background: radial-gradient(circle, var(--acc), transparent 60%); top: -20vmax; left: -15vmax; }
+  .bg-fx::after { background: radial-gradient(circle, var(--acc2), transparent 60%); bottom: -25vmax; right: -15vmax; animation-delay: -9s; }
+  .bg-grid {
+    position: absolute; inset: 0; opacity: .35;
+    background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+    background-size: 56px 56px; mask-image: radial-gradient(ellipse at 50% 0%, #000 30%, transparent 75%);
+  }
+  @keyframes drift { to { transform: translate(6vw, 4vh) scale(1.08); } }
+
+  .skip-link { position: absolute; left: 12px; top: -60px; z-index: 100; background: var(--acc); color: #0b0d14; padding: 10px 16px; border-radius: 10px; font-weight: 700; transition: top .2s; }
+  .skip-link:focus { top: 12px; }
+  /* Barre de navigation */
+  .nav {
+    position: sticky; top: 0; z-index: 50; backdrop-filter: blur(14px) saturate(140%);
+    background: rgba(11,13,20,.6); border-bottom: 1px solid rgba(255,255,255,.06);
+  }
+  .nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 68px; gap: 18px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: -.01em; }
+  .brand img { width: 32px; height: 32px; }
+  .nav-links { display: flex; align-items: center; gap: 26px; font-size: 15px; color: var(--weak); }
+  .nav-links a { transition: color .2s; }
+  .nav-links a:hover { color: var(--text); }
+  .nav-right { display: flex; align-items: center; gap: 14px; }
+  select.lang {
+    background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 10px; font: inherit; font-size: 14px; cursor: pointer;
+  }
+  select.lang:focus-visible, .btn:focus-visible, a:focus-visible { outline: 2px solid var(--acc2); outline-offset: 3px; }
+
+  /* Boutons */
+  .btn {
+    position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+    padding: 15px 24px; border-radius: 14px; font-weight: 700; font-size: 16px; color: #0b0d14;
+    background: linear-gradient(135deg, var(--acc2), var(--acc) 55%, var(--acc3));
+    box-shadow: 0 10px 30px rgba(124,122,255,.35), inset 0 1px 0 rgba(255,255,255,.35);
+    transition: transform .25s ease, box-shadow .25s ease;
+  }
+  .btn:hover { transform: translateY(-2px); box-shadow: 0 18px 40px rgba(124,122,255,.5), inset 0 1px 0 rgba(255,255,255,.35); }
+  .btn.ghost { color: var(--text); background: rgba(255,255,255,.04); box-shadow: none; border: 1px solid var(--line); }
+  .btn.ghost:hover { border-color: var(--acc); box-shadow: 0 0 0 4px rgba(124,122,255,.12); }
+  .btn.small { padding: 10px 16px; font-size: 14px; border-radius: 11px; }
+  .btn .arr { transition: transform .25s ease; }
+  .btn:hover .arr { transform: translateX(4px); }
+
+  /* Hero */
+  .hero { padding: 84px 0 40px; display: grid; grid-template-columns: 1.05fr .95fr; gap: 56px; align-items: center; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px;
+    background: rgba(124,122,255,.12); border: 1px solid rgba(124,122,255,.35); color: #c9c8ff; font-size: 14px; font-weight: 600;
+  }
+  .badge .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(110,231,160,.18); animation: pulse 2s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(110,231,160,0); } }
+  h1 { font-size: clamp(38px, 5.6vw, 64px); line-height: 1.04; margin: 22px 0 20px; letter-spacing: -.035em; font-weight: 800; }
+  h1 .grad { background: linear-gradient(90deg, var(--acc2), var(--acc) 50%, var(--acc3)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { font-size: 19px; color: var(--weak); max-width: 540px; margin: 0 0 30px; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 14px; }
+  .trust { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 18px; color: var(--weak); font-size: 14px; }
+  .trust span::before { content: "✓ "; color: var(--ok); font-weight: 800; }
+
+  /* Fenêtre de navigateur 3D */
+  .stage { perspective: 2400px; }
+  .browser {
+    position: relative; border-radius: 18px; overflow: hidden; background: #0e1119;
+    border: 1px solid rgba(255,255,255,.1);
+    box-shadow: 0 50px 100px -20px rgba(0,0,0,.6), 0 0 0 1px rgba(124,122,255,.15), 0 0 120px -30px rgba(124,122,255,.45);
+    transform: none; transition: transform .5s ease;
+  }
+  /* Barre de titre style Linux (GNOME / Adwaita) : titre centré, boutons à droite */
+  .browser-bar { position: relative; display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 14px; background: linear-gradient(#1d2233, #171b29); border-bottom: 1px solid var(--line); }
+  .wb-title { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: #d6dae8; letter-spacing: .01em; white-space: nowrap; }
+  .wb-title img { width: 16px; height: 16px; }
+  .wb-btns { margin-left: auto; display: flex; gap: 6px; }
+  .wb-btns i { width: 26px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.06); transition: background .2s; }
+  .wb-btns i:hover { background: rgba(255,255,255,.13); }
+  .wb-btns i.close:hover { background: #c94a4a; border-color: #c94a4a; }
+  .wb-btns svg { width: 11px; height: 11px; stroke: #c8cdde; fill: none; stroke-width: 1.4; stroke-linecap: round; }
+  .browser > img { width: 100%; height: auto; aspect-ratio: 1200 / 750; object-fit: cover; object-position: top left; }
+  .toast {
+    position: absolute; right: -18px; bottom: 26px; padding: 12px 16px; border-radius: 14px; font-weight: 600; font-size: 14px;
+    background: rgba(21,25,39,.92); border: 1px solid rgba(110,231,160,.5); color: var(--ok);
+    box-shadow: 0 20px 40px rgba(0,0,0,.4); backdrop-filter: blur(8px); animation: float 6s ease-in-out infinite;
+  }
+  @keyframes float { 50% { transform: translateY(-8px); } }
+
+  /* Bandeau de chiffres */
+  .stats { margin: 30px auto 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .stat {
+    padding: 22px 20px; border-radius: var(--radius); background: rgba(21,25,39,.6); border: 1px solid var(--line);
+    text-align: left;
+  }
+  .stat b { display: block; font-size: 30px; letter-spacing: -.02em; background: linear-gradient(90deg, var(--acc2), var(--acc)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .stat span { color: var(--weak); font-size: 14px; }
+
+  /* Sections */
+  section { padding: 96px 0 0; }
+  .eyebrow { color: var(--acc2); font-weight: 700; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; }
+  h2 { font-size: clamp(30px, 3.8vw, 44px); line-height: 1.12; margin: 12px 0 14px; letter-spacing: -.025em; }
+  .sub { color: var(--weak); font-size: 18px; max-width: 640px; margin: 0; }
+
+  /* Grille bento */
+  .bento { margin-top: 44px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 18px; }
+  .tile {
+    position: relative; padding: 26px; border-radius: var(--radius); overflow: hidden;
+    background: linear-gradient(180deg, rgba(24,29,44,.95), rgba(17,20,30,.95)); border: 1px solid var(--line);
+    transition: transform .35s ease, border-color .35s ease, box-shadow .35s ease;
+  }
+  .tile::before {
+    content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity .35s ease; pointer-events: none;
+    background: radial-gradient(500px circle at var(--mx, 50%) var(--my, 0%), rgba(124,122,255,.16), transparent 40%);
+  }
+  .tile:hover { transform: translateY(-4px); border-color: rgba(124,122,255,.45); box-shadow: 0 24px 50px -20px rgba(0,0,0,.6); }
+  .tile:hover::before { opacity: 1; }
+  .tile.w4 { grid-column: span 4; } .tile.w2 { grid-column: span 2; } .tile.w3 { grid-column: span 3; } .tile.w6 { grid-column: span 6; }
+  .ico {
+    width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; margin-bottom: 18px;
+    background: linear-gradient(135deg, rgba(94,230,235,.2), rgba(124,122,255,.25)); border: 1px solid rgba(124,122,255,.3);
+  }
+  .ico svg { width: 24px; height: 24px; stroke: #d7d6ff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tile h3 { margin: 0 0 8px; font-size: 19px; letter-spacing: -.01em; }
+  .tile p { margin: 0; color: var(--weak); font-size: 15px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .chips span { font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px; background: rgba(94,230,235,.1); color: var(--acc2); border: 1px solid rgba(94,230,235,.25); }
+  .tile img { width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; margin-top: 22px; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 20px 40px -18px rgba(0,0,0,.7); }
+
+  /* Étapes */
+  .steps { margin-top: 44px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; position: relative; }
+  .steps::before { content: ""; position: absolute; top: 42px; left: 12%; right: 12%; height: 2px; background: linear-gradient(90deg, var(--acc2), var(--acc), var(--acc3)); opacity: .35; }
+  .step { position: relative; padding: 26px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); }
+  .num {
+    width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; color: #0b0d14;
+    background: linear-gradient(135deg, var(--acc2), var(--acc)); box-shadow: 0 0 0 6px rgba(124,122,255,.12); margin-bottom: 18px;
+  }
+  .step h3 { margin: 0 0 8px; font-size: 19px; }
+  .step p { margin: 0; color: var(--weak); font-size: 15px; }
+
+  /* Téléchargement */
+  .dl-grid { margin-top: 44px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .dl {
+    position: relative; padding: 30px; border-radius: 24px; background: var(--panel); border: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 14px; transition: transform .35s ease, border-color .35s ease;
+  }
+  .dl:hover { transform: translateY(-4px); }
+  .dl.recommended { border-color: rgba(124,122,255,.6); box-shadow: 0 0 0 1px rgba(124,122,255,.25), 0 30px 60px -30px rgba(124,122,255,.5); }
+  .tag {
+    position: absolute; top: 18px; right: 18px; font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 999px;
+    background: rgba(110,231,160,.14); color: var(--ok); border: 1px solid rgba(110,231,160,.35);
+  }
+  .dl h3 { margin: 0; font-size: 24px; letter-spacing: -.02em; }
+  .dl p { margin: 0; color: var(--weak); font-size: 15px; }
+  .dl .btn { margin-top: auto; width: 100%; }
+  .note { font-size: 13px; color: var(--weak); }
+  .warn {
+    padding: 13px 15px; border-radius: 12px; font-size: 14px; color: #ffe2a8;
+    background: rgba(255,210,122,.08); border: 1px solid rgba(255,210,122,.3);
+  }
+  .cmd { display: flex; flex-direction: column; gap: 8px; }
+  .cmd-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .cmd code { flex: 1 1 260px; font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 13px; padding: 10px 12px; border-radius: 10px; background: #0b0d14; border: 1px solid var(--line); color: var(--acc2); overflow-x: auto; }
+  .copy { padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: border-color .2s, background .2s; }
+  .copy:hover { border-color: var(--acc); }
+  .copy.done { border-color: var(--ok); color: var(--ok); }
+  .more { margin-top: 18px; text-align: center; color: var(--weak); font-size: 15px; }
+  .more a { color: var(--acc2); font-weight: 600; }
+
+  /* Confiance */
+  .trust-grid { margin-top: 44px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .quote { padding: 26px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); }
+  .quote h3 { margin: 0 0 8px; font-size: 18px; }
+  .quote p { margin: 0; color: var(--weak); font-size: 15px; }
+
+  /* FAQ */
+  .faq { margin-top: 40px; max-width: 820px; display: grid; gap: 12px; }
+  details { border-radius: 16px; background: var(--panel); border: 1px solid var(--line); padding: 4px 22px; transition: border-color .25s; }
+  details[open] { border-color: rgba(124,122,255,.5); }
+  summary { cursor: pointer; list-style: none; padding: 18px 0; font-weight: 700; font-size: 17px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; font-size: 24px; color: var(--acc2); transition: transform .25s; }
+  details[open] summary::after { transform: rotate(45deg); }
+  details p { margin: 0 0 18px; color: var(--weak); font-size: 15px; }
+
+  /* Appel final */
+  .final {
+    margin-top: 110px; padding: 64px 40px; border-radius: 28px; text-align: center; position: relative; overflow: hidden;
+    background: linear-gradient(135deg, rgba(94,230,235,.14), rgba(124,122,255,.18) 50%, rgba(199,125,255,.16)); border: 1px solid rgba(124,122,255,.35);
+  }
+  .final h2 { margin-top: 0; }
+  .final .cta-row { justify-content: center; margin-top: 26px; }
+
+  footer { margin-top: 80px; padding: 34px 0 110px; border-top: 1px solid var(--line); color: var(--weak); font-size: 14px; }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; }
+  footer a { color: var(--weak); } footer a:hover { color: var(--text); }
+
+  /* Barre d'action fixe (mobile et défilement) */
+  .sticky-cta {
+    position: fixed; left: 50%; bottom: 18px; transform: translate(-50%, 140%); z-index: 60;
+    display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 18px; border-radius: 18px;
+    background: rgba(21,25,39,.9); border: 1px solid var(--line); backdrop-filter: blur(12px);
+    box-shadow: 0 20px 50px rgba(0,0,0,.5); transition: transform .45s cubic-bezier(.2,.8,.2,1); white-space: nowrap;
+  }
+  .sticky-cta.show { transform: translate(-50%, 0); }
+  .sticky-cta span { font-size: 14px; color: var(--weak); }
+
+  /* Apparition au défilement */
+  .reveal { opacity: 0; transform: translateY(26px); transition: opacity .8s ease, transform .8s cubic-bezier(.2,.8,.2,1); }
+  .reveal.in { opacity: 1; transform: none; }
+
+  /* Responsive */
+  @media (max-width: 980px) {
+    .hero { grid-template-columns: 1fr; gap: 44px; padding-top: 48px; }
+    .browser { transform: none; }
+    .toast { right: 12px; }
+    .bento .tile, .tile.w4, .tile.w3, .tile.w2 { grid-column: span 6; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .steps { grid-template-columns: 1fr; } .steps::before { display: none; }
+    .dl-grid, .trust-grid { grid-template-columns: 1fr; }
+    .nav-links { display: none; }
+  }
+  @media (max-width: 560px) {
+    .lead { font-size: 17px; } .final { padding: 44px 22px; }
+    .brand-text { display: none; }
+    .nav .wrap { gap: 10px; }
+    .nav-right { gap: 8px; }
+    select.lang { padding: 7px 8px; font-size: 13px; }
+    .nav .btn.small { padding: 9px 12px; font-size: 13px; }
+    .hero { padding-top: 36px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    .reveal { opacity: 1; transform: none; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <a class="brand" href="#"><img src="assets/logo.png" alt=""> CrismiLauncher</a>
-  <nav>
-    <a href="#fonctions">Fonctions</a>
-    <a href="#installation">Installation</a>
-    <a href="#telechargement">Télécharger</a>
-  </nav>
-</header>
+<a class="skip-link" href="#main-content" data-i18n="skip">Aller au contenu</a>
+<div class="bg-fx" aria-hidden="true"><div class="bg-grid"></div></div>
 
-<div class="hero">
-  <div>
-    <h1>Un lanceur Minecraft <span>rapide</span> et soigné</h1>
-    <p>Crée tes instances, installe Fabric, Quilt, Forge ou NeoForge, ajoute des mods, des packs de textures et des shaders, et lance le jeu en un clic.</p>
-    <div class="buttons">
-      <a class="btn" href="#telechargement">Télécharger <span class="version" id="ver"></span></a>
-      <a class="btn ghost" href="#fonctions">Découvrir</a>
+<nav class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top" id="top"><img src="assets/logo.png" alt=""><span class="brand-text">CrismiLauncher</span></a>
+    <div class="nav-links">
+      <a href="#fonctions" data-i18n="nav_features">Fonctions</a>
+      <a href="#nouveautes" data-i18n="nav_news">Nouveautés</a>
+      <a href="#comment" data-i18n="nav_how">Comment ça marche</a>
+      <a href="#faq" data-i18n="nav_faq">Questions</a>
     </div>
-    <p class="note">Gratuit · Open source · Windows et Linux</p>
-  </div>
-  <div class="hero-art"><img src="assets/logo.svg" alt="Mascotte de CrismiLauncher"></div>
-</div>
-
-<section id="fonctions">
-  <h2 class="fade">Tout ce dont tu as besoin</h2>
-  <p class="lead fade">Un seul endroit pour gérer tes instances, les mods, les packs et OptiFine.</p>
-  <div class="grid">
-    <div class="card fade"><div class="ico">⚡</div><h3>Démarrage rapide</h3><p>Une interface fluide, des téléchargements parallèles et un cache partagé entre les instances.</p></div>
-    <div class="card fade"><div class="ico">🧩</div><h3>Mods et modpacks</h3><p>Recherche sur Modrinth et CurseForge, installation des dépendances et des modpacks en un clic.</p></div>
-    <div class="card fade"><div class="ico">🎨</div><h3>Packs et shaders</h3><p>Des suggestions adaptées à ta version de Minecraft, et l'installation directe dans l'instance.</p></div>
-    <div class="card fade"><div class="ico">👁</div><h3>OptiFine</h3><p>Ouvre la page officielle, puis importe le jar téléchargé : le lanceur le retrouve tout seul.</p></div>
-    <div class="card fade"><div class="ico">☕</div><h3>Java intégré</h3><p>Temurin, GraalVM ou Oracle : l'installeur configure la bonne version pour chaque Minecraft.</p></div>
-    <div class="card fade"><div class="ico">🗂</div><h3>Gestion d'instances</h3><p>Filtre, groupes, menu contextuel : lancer, ouvrir le dossier, dupliquer ou supprimer.</p></div>
-  </div>
-</section>
-
-<section id="installation">
-  <h2 class="fade">Installation en trois étapes</h2>
-  <p class="lead fade">L'installeur fait le reste : aucun réglage technique à faire.</p>
-  <div class="steps">
-    <div class="step fade"><h3>Télécharge</h3><p>Choisis l'installeur pour ton système ci-dessous.</p></div>
-    <div class="step fade"><h3>Choisis Java</h3><p>Garde Temurin recommandé, puis coche les versions souhaitées.</p></div>
-    <div class="step fade"><h3>Lance le jeu</h3><p>Crée une instance, clique sur Jouer. C'est tout.</p></div>
-  </div>
-</section>
-
-<section id="telechargement">
-  <h2 class="fade">Télécharger</h2>
-  <p class="lead fade">Les fichiers viennent des versions publiées sur GitHub.</p>
-  <div class="downloads">
-    <div class="dl fade">
-      <h3>Windows</h3>
-      <p>Installeur graphique (.exe).</p>
-      <a class="btn" href="https://github.com/OWNER/REPO/releases/latest/download/CrismiLauncher-Setup-windows-x86_64.exe">Télécharger pour Windows</a>
-      <div class="warn">Windows peut afficher un avertissement SmartScreen : l'installeur n'est pas encore signé. Clique sur « Informations complémentaires », puis « Exécuter quand même ».</div>
-    </div>
-    <div class="dl fade">
-      <h3>Linux</h3>
-      <p>Installeur graphique (x86_64). Rends-le exécutable avant de le lancer.</p>
-      <a class="btn" href="https://github.com/OWNER/REPO/releases/latest/download/CrismiLauncher-Setup-linux-x86_64">Télécharger pour Linux</a>
-      <p class="note">Commande : chmod +x CrismiLauncher-Setup-linux-x86_64</p>
+    <div class="nav-right">
+      <select class="lang" id="lang" aria-label="Language">
+        <option value="fr">Français</option>
+        <option value="en">English</option>
+        <option value="es">Español</option>
+        <option value="de">Deutsch</option>
+        <option value="pt">Português</option>
+      </select>
+      <a class="btn small" href="#telechargement" data-i18n="nav_download">Télécharger</a>
     </div>
   </div>
-  <p class="note fade">Toutes les versions et les notes de sortie : <a href="https://github.com/OWNER/REPO/releases">GitHub Releases</a>.</p>
-</section>
+</nav>
+
+<main class="wrap" id="main-content" tabindex="-1">
+  <header class="hero">
+    <div>
+      <span class="badge"><span class="dot"></span><span data-i18n="badge">Gratuit · Open source · Sans publicité</span></span>
+      <h1><span data-i18n-html="h1">Le lanceur Minecraft <span class="grad">rapide</span> qui te laisse créer</span></h1>
+      <p class="lead" data-i18n="lead">Instances, mods, modpacks, packs de textures, shaders et OptiFine, tout au même endroit. Installe, configure et lance le jeu en quelques clics.</p>
+      <div class="cta-row">
+        <a class="btn" href="#telechargement"><span data-i18n="cta_main">Télécharger gratuitement</span> <span class="arr">→</span></a>
+        <a class="btn ghost" href="#fonctions" data-i18n="cta_secondary">Voir les fonctions</a>
+      </div>
+      <div class="trust">
+        <span data-i18n="trust1">Windows 10/11 et Linux</span>
+        <span data-i18n="trust2">Java intégré</span>
+        <span data-i18n="trust3">Installeur graphique</span>
+      </div>
+    </div>
+    <div class="stage">
+      <div class="browser" id="tilt">
+        <div class="browser-bar"><span class="wb-title"><img src="assets/logo.png" alt="">CrismiLauncher</span><span class="wb-btns" aria-hidden="true"><i><svg viewBox="0 0 12 12"><path d="M2 8.5h8"/></svg></i><i><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></i><i class="close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></i></span></div>
+        <img src="assets/screenshot-home.jpg" alt="Accueil de CrismiLauncher avec la liste des instances" width="1200" height="750">
+      </div>
+      <div class="toast" data-i18n="toast">✓ Tâche terminée</div>
+    </div>
+  </header>
+
+  <div class="stats">
+    <div class="stat reveal"><b>100 %</b><span data-i18n="stat1">gratuit, sans abonnement</span></div>
+    <div class="stat reveal"><b>0</b><span data-i18n="stat2">publicité dans le lanceur</span></div>
+    <div class="stat reveal"><b>2</b><span data-i18n="stat3">systèmes : Windows et Linux</span></div>
+    <div class="stat reveal"><b>5</b><span data-i18n="stat4">langues disponibles</span></div>
+  </div>
+
+  <section id="fonctions">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="feat_eyebrow">Fonctions</div>
+      <h2 data-i18n="feat_title">Tout ce qu'il faut, sans jongler entre les sites</h2>
+      <p class="sub" data-i18n="feat_sub">Un seul endroit pour gérer tes instances, ajouter du contenu et lancer le jeu.</p>
+    </div>
+    <div class="bento">
+      <div class="tile w4 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5"/></svg></div>
+        <h3 data-i18n="t1_t">Gestion d'instances façon Prism</h3>
+        <p data-i18n="t1_p">Groupes, filtre instantané, menu contextuel : lancer, ouvrir le dossier, dupliquer ou supprimer en un geste.</p>
+        <img src="assets/screenshot-instance.jpg" alt="Une instance dans CrismiLauncher" loading="lazy" width="1200" height="750">
+      </div>
+      <div class="tile w2 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z"/></svg></div>
+        <h3 data-i18n="t2_t">Démarrage rapide</h3>
+        <p data-i18n="t2_p">Téléchargements en parallèle et cache partagé entre toutes tes instances.</p>
+        <div class="chips"><span data-i18n="chip1">Parallèle</span><span data-i18n="chip2">Cache partagé</span><span data-i18n="chip3">Reprise auto</span></div>
+      </div>
+      <div class="tile w3 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 7l8-4 8 4v10l-8 4-8-4z M4 7l8 4 8-4 M12 11v10"/></svg></div>
+        <h3 data-i18n="t3_t">Mods et modpacks</h3>
+        <p data-i18n="t3_p">Recherche sur Modrinth et CurseForge, dépendances installées automatiquement, modpacks en un clic.</p>
+      </div>
+      <div class="tile w3 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.2"/><circle cx="13" cy="7.5" r="1.2"/><circle cx="16" cy="12" r="1.2"/><path d="M12 21a2 2 0 0 1 0-4 2 2 0 0 0 0-4"/></svg></div>
+        <h3 data-i18n="t4_t">Packs, shaders et suggestions</h3>
+        <p data-i18n="t4_p">Les packs les plus populaires pour ta version de Minecraft, installés directement dans l'instance.</p>
+      </div>
+      <div class="tile w3 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
+        <h3 data-i18n="t5_t">OptiFine, sans fouiller</h3>
+        <p data-i18n="t5_p">Ouvre la page officielle, puis glisse le jar téléchargé dans le lanceur : il le trouve tout seul.</p>
+      </div>
+      <div class="tile w3 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg></div>
+        <h3 data-i18n="t6_t">Java installé pour toi</h3>
+        <p data-i18n="t6_p">Temurin, GraalVM ou Oracle : la bonne version pour chaque Minecraft, sans configuration.</p>
+      </div>
+      <div class="tile w6 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+        <h3 data-i18n="t7_t">Personnalisable à ta façon</h3>
+        <p data-i18n="t7_p">Couleur d'accent, taille de l'interface, image de fond à glisser dans la fenêtre, plusieurs comptes Microsoft.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="nouveautes">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="news_eyebrow">Nouveautés</div>
+      <h2 data-i18n="news_title">Du nouveau dans le lanceur</h2>
+      <p class="sub" data-i18n="news_sub">Le journal, les serveurs et une interface qui s'adapte à ta façon de travailler.</p>
+    </div>
+    <div class="bento">
+      <div class="tile w2 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z M8 9h8 M8 13h8 M8 17h5"/></svg></div>
+        <h3 data-i18n="n1_t">Un journal par instance</h3>
+        <p data-i18n="n1_p">Chaque instance garde les sorties de son dernier lancement, à portée de clic.</p>
+        <img src="assets/screenshot-journal.jpg" alt="Journal d'une instance dans CrismiLauncher" loading="lazy" width="1200" height="750">
+      </div>
+      <div class="tile w2 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg></div>
+        <h3 data-i18n="n2_t">Serveurs Vanilla, Paper, Fabric</h3>
+        <p data-i18n="n2_p">Crée un serveur pour tes amis en quelques clics, avec son jar officiel et son EULA.</p>
+        <img src="assets/screenshot-servers.jpg" alt="Page Serveurs de CrismiLauncher" loading="lazy" width="1200" height="750">
+      </div>
+      <div class="tile w2 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 4h6v16H4z M14 4h6v16h-6z"/><path d="M10 12h4" /></svg></div>
+        <h3 data-i18n="n3_t">Une interface à ta mesure</h3>
+        <p data-i18n="n3_p">Redimensionne la barre latérale, place-la à gauche ou à droite, et choisis ta couleur d'accent.</p>
+        <img src="assets/screenshot-sidebar.jpg" alt="Barre latérale redimensionnée" loading="lazy" width="1200" height="750">
+      </div>
+    </div>
+  </section>
+
+  <section id="comment">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="how_eyebrow">Comment ça marche</div>
+      <h2 data-i18n="how_title">Trois étapes, et tu joues</h2>
+    </div>
+    <div class="steps">
+      <div class="step reveal"><div class="num">1</div><h3 data-i18n="s1_t">Télécharge l'installeur</h3><p data-i18n="s1_p">Choisis la version de ton système ci-dessous. Un seul fichier, aucune dépendance à installer à la main.</p></div>
+      <div class="step reveal"><div class="num">2</div><h3 data-i18n="s2_t">Choisis Java</h3><p data-i18n="s2_p">L'installeur propose Temurin (recommandé), GraalVM ou Oracle. Coche les versions dont tu as besoin.</p></div>
+      <div class="step reveal"><div class="num">3</div><h3 data-i18n="s3_t">Crée une instance et joue</h3><p data-i18n="s3_p">Choisis la version de Minecraft et ton loader, puis clique sur Jouer. C'est tout.</p></div>
+    </div>
+  </section>
+
+  <section id="telechargement">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="dl_eyebrow">Téléchargement</div>
+      <h2 data-i18n="dl_title">Prêt à lancer ton premier monde ?</h2>
+      <p class="sub" data-i18n="dl_sub">Toujours la dernière version, publiée sur GitHub. <span id="ver-line"></span></p>
+    </div>
+    <div class="dl-grid">
+      <div class="dl reveal" id="dl-win">
+        <span class="tag" data-i18n="tag_reco" hidden>Recommandé pour ton système</span>
+        <h3>Windows</h3>
+        <p data-i18n="dl_win_p">Installeur graphique (.exe) pour Windows 10 et 11, 64 bits.</p>
+        <div class="warn" data-i18n="dl_win_warn">Windows peut afficher un avertissement SmartScreen : l'installeur n'est pas encore signé. Clique sur « Informations complémentaires », puis « Exécuter quand même ».</div>
+        <a class="btn" href="https://github.com/crismiqui07-hash/CrismiLauncher/releases/latest/download/CrismiLauncher-Setup-windows-x86_64.exe"><span data-i18n="dl_win_btn">Télécharger pour Windows</span> <span class="arr">↓</span></a>
+      </div>
+      <div class="dl reveal" id="dl-lin">
+        <span class="tag" data-i18n="tag_reco" hidden>Recommandé pour ton système</span>
+        <h3>Linux</h3>
+        <p data-i18n="dl_lin_p">Installeur graphique pour Linux (x86_64). Il installe aussi les bibliothèques nécessaires.</p>
+        <div class="cmd"><span class="note" data-i18n="dl_lin_note">Rends-le exécutable avant de le lancer :</span><div class="cmd-row"><code>chmod +x CrismiLauncher-Setup-linux-x86_64</code><button class="copy" type="button" id="copy-cmd" data-i18n="copy_btn">Copier</button></div></div>
+        <a class="btn" href="https://github.com/crismiqui07-hash/CrismiLauncher/releases/latest/download/CrismiLauncher-Setup-linux-x86_64"><span data-i18n="dl_lin_btn">Télécharger pour Linux</span> <span class="arr">↓</span></a>
+      </div>
+    </div>
+    <p class="more"><span data-i18n="more_text">Toutes les versions et les notes de sortie :</span> <a href="https://github.com/crismiqui07-hash/CrismiLauncher/releases" data-i18n="more_link">GitHub Releases</a></p>
+  </section>
+
+  <section>
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="trust_eyebrow">Confiance</div>
+      <h2 data-i18n="trust_title">Un projet ouvert et transparent</h2>
+    </div>
+    <div class="trust-grid">
+      <div class="quote reveal"><h3 data-i18n="tr1_t">Open source</h3><p data-i18n="tr1_p">Le code est public sur GitHub. Tu peux le lire, le compiler toi-même et proposer des améliorations.</p></div>
+      <div class="quote reveal"><h3 data-i18n="tr2_t">Sans publicité, sans pistage</h3><p data-i18n="tr2_p">Le lanceur n'affiche aucune publicité et n'envoie pas de données personnelles pour te suivre.</p></div>
+      <div class="quote reveal"><h3 data-i18n="tr3_t">Indépendant</h3><p data-i18n="tr3_p">CrismiLauncher n'est pas affilié à Mojang Studios ni à Microsoft. La connexion des comptes Microsoft est autorisée par Mojang Studios. Minecraft reste la propriété de ses créateurs.</p></div>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="reveal">
+      <div class="eyebrow" data-i18n="faq_eyebrow">Questions fréquentes</div>
+      <h2 data-i18n="faq_title">Les réponses avant de télécharger</h2>
+    </div>
+    <div class="faq">
+      <details class="reveal"><summary data-i18n="q1">Est-ce vraiment gratuit ?</summary><p data-i18n="a1">Oui. Le lanceur est gratuit, open source et sans publicité. Pour jouer en ligne, tu as besoin d'un compte Microsoft qui possède Minecraft.</p></details>
+      <details class="reveal"><summary data-i18n="q2">Dois-je installer Java moi-même ?</summary><p data-i18n="a2">Non. L'installeur propose de télécharger Java (Temurin, GraalVM ou Oracle) et le configure pour chaque version de Minecraft.</p></details>
+      <details class="reveal"><summary data-i18n="q3">Windows affiche un avertissement, est-ce dangereux ?</summary><p data-i18n="a3">L'installeur n'est pas encore signé numériquement, donc Windows le signale. Le code est public : tu peux le vérifier ou le compiler toi-même.</p></details>
+      <details class="reveal"><summary data-i18n="q4">Et si je désinstalle ?</summary><p data-i18n="a4">Le programme est retiré, mais tes instances, mondes et réglages restent dans ton dossier de données, pour ne rien perdre.</p></details>
+      <details class="reveal"><summary data-i18n="q5">Puis-je utiliser plusieurs comptes ?</summary><p data-i18n="a5">Oui. Tu enregistres plusieurs comptes Microsoft, puis tu choisis celui à utiliser depuis la page Compte.</p></details>
+    </div>
+  </section>
+
+  <div class="final reveal">
+    <h2 data-i18n="final_title">Lance ton prochain monde en quelques minutes</h2>
+    <p class="sub" style="margin:0 auto" data-i18n="final_sub">Installation guidée, Java intégré, et un lanceur qui reste à ta main.</p>
+    <div class="cta-row">
+      <a class="btn" href="#telechargement"><span data-i18n="cta_main">Télécharger gratuitement</span> <span class="arr">→</span></a>
+    </div>
+  </div>
+</main>
 
 <footer>
-  <span>CrismiLauncher · projet indépendant, non affilié à Mojang Studios ni à Microsoft.</span>
-  <span><a href="https://github.com/OWNER/REPO">Code source</a></span>
+  <div class="wrap">
+    <span data-i18n="footer_note">CrismiLauncher · projet indépendant, non affilié à Mojang Studios ni à Microsoft.</span>
+    <span><a href="https://github.com/crismiqui07-hash/CrismiLauncher" data-i18n="footer_code">Code source</a> · <a href="https://github.com/crismiqui07-hash/CrismiLauncher/releases" data-i18n="footer_releases">Versions</a></span>
+  </div>
 </footer>
 
+<div class="sticky-cta" id="sticky">
+  <span data-i18n="sticky_text">Prêt à jouer ?</span>
+  <a class="btn small" href="#telechargement" data-i18n="cta_main">Télécharger gratuitement</a>
+</div>
+
 <script>
-  // Remplace OWNER/REPO par ton dépôt GitHub (ex. crismiqui/crismilauncher)
-  const REPO = "OWNER/REPO";
+  const REPO = "crismiqui07-hash/CrismiLauncher";
+  const T = {
+    fr: {
+      skip:"Aller au contenu", copy_btn:"Copier", copied_btn:"Copié ✓",
+      news_eyebrow:"Nouveautés",
+      news_title:"Du nouveau dans le lanceur",
+      news_sub:"Le journal, les serveurs et une interface qui s'adapte à ta façon de travailler.",
+      n1_t:"Un journal par instance",
+      n1_p:"Chaque instance garde les sorties de son dernier lancement, à portée de clic.",
+      n2_t:"Serveurs Vanilla, Paper, Fabric",
+      n2_p:"Crée un serveur pour tes amis en quelques clics, avec son jar officiel et son EULA.",
+      n3_t:"Une interface à ta mesure",
+      n3_p:"Redimensionne la barre latérale, place-la à gauche ou à droite, et choisis ta couleur d'accent.",
+      tag_reco:"Recommandé pour ton système",
+      chip1:"Parallèle", chip2:"Cache partagé", chip3:"Reprise auto",
+      nav_features:"Fonctions", nav_news:"Nouveautés", nav_how:"Comment ça marche", nav_faq:"Questions", nav_download:"Télécharger",
+      badge:"Gratuit · Open source · Sans publicité",
+      h1:"Le lanceur Minecraft <span class=\"grad\">rapide</span> qui te laisse créer",
+      lead:"Instances, mods, modpacks, packs de textures, shaders et OptiFine, tout au même endroit. Installe, configure et lance le jeu en quelques clics.",
+      cta_main:"Télécharger gratuitement", cta_secondary:"Voir les fonctions",
+      trust1:"Windows 10/11 et Linux", trust2:"Java intégré", trust3:"Installeur graphique", toast:"✓ Tâche terminée",
+      stat1:"gratuit, sans abonnement", stat2:"publicité dans le lanceur", stat3:"systèmes : Windows et Linux", stat4:"langues disponibles",
+      feat_eyebrow:"Fonctions", feat_title:"Tout ce qu'il faut, sans jongler entre les sites", feat_sub:"Un seul endroit pour gérer tes instances, ajouter du contenu et lancer le jeu.",
+      t1_t:"Gestion d'instances façon Prism", t1_p:"Groupes, filtre instantané, menu contextuel : lancer, ouvrir le dossier, dupliquer ou supprimer en un geste.",
+      t2_t:"Démarrage rapide", t2_p:"Téléchargements en parallèle et cache partagé entre toutes tes instances.",
+      t3_t:"Mods et modpacks", t3_p:"Recherche sur Modrinth et CurseForge, dépendances installées automatiquement, modpacks en un clic.",
+      t4_t:"Packs, shaders et suggestions", t4_p:"Les packs les plus populaires pour ta version de Minecraft, installés directement dans l'instance.",
+      t5_t:"OptiFine, sans fouiller", t5_p:"Ouvre la page officielle, puis glisse le jar téléchargé dans le lanceur : il le trouve tout seul.",
+      t6_t:"Java installé pour toi", t6_p:"Temurin, GraalVM ou Oracle : la bonne version pour chaque Minecraft, sans configuration.",
+      t7_t:"Personnalisable à ta façon", t7_p:"Couleur d'accent, taille de l'interface, image de fond à glisser dans la fenêtre, plusieurs comptes Microsoft.",
+      how_eyebrow:"Comment ça marche", how_title:"Trois étapes, et tu joues",
+      s1_t:"Télécharge l'installeur", s1_p:"Choisis la version de ton système ci-dessous. Un seul fichier, aucune dépendance à installer à la main.",
+      s2_t:"Choisis Java", s2_p:"L'installeur propose Temurin (recommandé), GraalVM ou Oracle. Coche les versions dont tu as besoin.",
+      s3_t:"Crée une instance et joue", s3_p:"Choisis la version de Minecraft et ton loader, puis clique sur Jouer. C'est tout.",
+      dl_eyebrow:"Téléchargement", dl_title:"Prêt à lancer ton premier monde ?", dl_sub:"Toujours la dernière version, publiée sur GitHub.", dl_win_p:"Installeur graphique (.exe) pour Windows 10 et 11, 64 bits.",
+      dl_win_warn:"Windows peut afficher un avertissement SmartScreen : l'installeur n'est pas encore signé. Clique sur « Informations complémentaires », puis « Exécuter quand même ».",
+      dl_win_btn:"Télécharger pour Windows", dl_lin_p:"Installeur graphique pour Linux (x86_64). Il installe aussi les bibliothèques nécessaires.",
+      dl_lin_note:"Rends-le exécutable avant de le lancer :", dl_lin_btn:"Télécharger pour Linux",
+      more_text:"Toutes les versions et les notes de sortie :", more_link:"GitHub Releases",
+      trust_eyebrow:"Confiance", trust_title:"Un projet ouvert et transparent",
+      tr1_t:"Open source", tr1_p:"Le code est public sur GitHub. Tu peux le lire, le compiler toi-même et proposer des améliorations.",
+      tr2_t:"Sans publicité, sans pistage", tr2_p:"Le lanceur n'affiche aucune publicité et n'envoie pas de données personnelles pour te suivre.",
+      tr3_t:"Indépendant", tr3_p:"CrismiLauncher n'est pas affilié à Mojang Studios ni à Microsoft. La connexion des comptes Microsoft est autorisée par Mojang Studios. Minecraft reste la propriété de ses créateurs.",
+      faq_eyebrow:"Questions fréquentes", faq_title:"Les réponses avant de télécharger",
+      q1:"Est-ce vraiment gratuit ?", a1:"Oui. Le lanceur est gratuit, open source et sans publicité. Pour jouer en ligne, tu as besoin d'un compte Microsoft qui possède Minecraft.",
+      q2:"Dois-je installer Java moi-même ?", a2:"Non. L'installeur propose de télécharger Java (Temurin, GraalVM ou Oracle) et le configure pour chaque version de Minecraft.",
+      q3:"Windows affiche un avertissement, est-ce dangereux ?", a3:"L'installeur n'est pas encore signé numériquement, donc Windows le signale. Le code est public : tu peux le vérifier ou le compiler toi-même.",
+      q4:"Et si je désinstalle ?", a4:"Le programme est retiré, mais tes instances, mondes et réglages restent dans ton dossier de données, pour ne rien perdre.",
+      q5:"Puis-je utiliser plusieurs comptes ?", a5:"Oui. Tu enregistres plusieurs comptes Microsoft, puis tu choisis celui à utiliser depuis la page Compte.",
+      final_title:"Lance ton prochain monde en quelques minutes", final_sub:"Installation guidée, Java intégré, et un lanceur qui reste à ta main.",
+      footer_note:"CrismiLauncher · projet indépendant, non affilié à Mojang Studios ni à Microsoft.", footer_code:"Code source", footer_releases:"Versions",
+      sticky_text:"Prêt à jouer ?"
+    },
+    en: {
+      skip:"Skip to content", copy_btn:"Copy", copied_btn:"Copied ✓",
+      news_eyebrow:"What's new",
+      news_title:"New in the launcher",
+      news_sub:"The log, servers, and an interface that adapts to the way you work.",
+      n1_t:"A log for each instance",
+      n1_p:"Each instance keeps the output of its last launch, one click away.",
+      n2_t:"Vanilla, Paper, Fabric servers",
+      n2_p:"Create a server for your friends in a few clicks, with its official jar and EULA.",
+      n3_t:"An interface made for you",
+      n3_p:"Resize the sidebar, move it left or right, and pick your accent colour.",
+      tag_reco:"Recommended for your system",
+      chip1:"Parallel", chip2:"Shared cache", chip3:"Auto-resume",
+      nav_features:"Features", nav_news:"What's new", nav_how:"How it works", nav_faq:"FAQ", nav_download:"Download",
+      badge:"Free · Open source · No ads",
+      h1:"The <span class=\"grad\">fast</span> Minecraft launcher that lets you create",
+      lead:"Instances, mods, modpacks, texture packs, shaders and OptiFine, all in one place. Install, configure and launch the game in a few clicks.",
+      cta_main:"Download for free", cta_secondary:"See the features",
+      trust1:"Windows 10/11 and Linux", trust2:"Built-in Java", trust3:"Graphical installer", toast:"✓ Task finished",
+      stat1:"free, no subscription", stat2:"ads in the launcher", stat3:"systems: Windows and Linux", stat4:"languages available",
+      feat_eyebrow:"Features", feat_title:"Everything you need, without hopping between websites", feat_sub:"One place to manage your instances, add content and launch the game.",
+      t1_t:"Prism-style instance manager", t1_p:"Groups, instant filter, context menu: launch, open the folder, duplicate or delete in one gesture.",
+      t2_t:"Fast start", t2_p:"Parallel downloads and a cache shared across all your instances.",
+      t3_t:"Mods and modpacks", t3_p:"Search Modrinth and CurseForge, dependencies installed automatically, modpacks in one click.",
+      t4_t:"Packs, shaders and suggestions", t4_p:"The most popular packs for your Minecraft version, installed straight into the instance.",
+      t5_t:"OptiFine, no digging", t5_p:"Open the official page, then drop the downloaded jar into the launcher: it finds it for you.",
+      t6_t:"Java installed for you", t6_p:"Temurin, GraalVM or Oracle: the right version for each Minecraft, no setup needed.",
+      t7_t:"Make it yours", t7_p:"Accent colour, interface size, a background image you drag into the window, several Microsoft accounts.",
+      how_eyebrow:"How it works", how_title:"Three steps, then you play",
+      s1_t:"Download the installer", s1_p:"Pick your system below. One file, no dependencies to install by hand.",
+      s2_t:"Choose Java", s2_p:"The installer offers Temurin (recommended), GraalVM or Oracle. Tick the versions you need.",
+      s3_t:"Create an instance and play", s3_p:"Choose your Minecraft version and loader, then click Play. That's it.",
+      dl_eyebrow:"Download", dl_title:"Ready to launch your first world?", dl_sub:"Always the latest version, published on GitHub.", dl_win_p:"Graphical installer (.exe) for Windows 10 and 11, 64-bit.",
+      dl_win_warn:"Windows may show a SmartScreen warning: the installer is not signed yet. Click “More info”, then “Run anyway”.",
+      dl_win_btn:"Download for Windows", dl_lin_p:"Graphical installer for Linux (x86_64). It also installs the libraries it needs.",
+      dl_lin_note:"Make it executable before running:", dl_lin_btn:"Download for Linux",
+      more_text:"All versions and release notes:", more_link:"GitHub Releases",
+      trust_eyebrow:"Trust", trust_title:"An open and transparent project",
+      tr1_t:"Open source", tr1_p:"The code is public on GitHub. Read it, build it yourself, or suggest improvements.",
+      tr2_t:"No ads, no tracking", tr2_p:"The launcher shows no ads and sends no personal data to track you.",
+      tr3_t:"Independent", tr3_p:"CrismiLauncher is not affiliated with Mojang Studios or Microsoft. Microsoft account sign-in is authorized by Mojang Studios. Minecraft belongs to its creators.",
+      faq_eyebrow:"Frequently asked", faq_title:"Answers before you download",
+      q1:"Is it really free?", a1:"Yes. The launcher is free, open source and ad-free. To play online you need a Microsoft account that owns Minecraft.",
+      q2:"Do I need to install Java myself?", a2:"No. The installer offers to download Java (Temurin, GraalVM or Oracle) and sets it up for each Minecraft version.",
+      q3:"Windows shows a warning, is it dangerous?", a3:"The installer is not digitally signed yet, so Windows flags it. The code is public: you can check it or build it yourself.",
+      q4:"What happens if I uninstall?", a4:"The program is removed, but your instances, worlds and settings stay in your data folder, so nothing is lost.",
+      q5:"Can I use several accounts?", a5:"Yes. Save several Microsoft accounts, then pick the one to use from the Account page.",
+      final_title:"Launch your next world in minutes", final_sub:"Guided installation, built-in Java, and a launcher that stays in your hands.",
+      footer_note:"CrismiLauncher · independent project, not affiliated with Mojang Studios or Microsoft.", footer_code:"Source code", footer_releases:"Releases",
+      sticky_text:"Ready to play?"
+    },
+    es: {
+      skip:"Ir al contenido", copy_btn:"Copiar", copied_btn:"Copiado ✓",
+      news_eyebrow:"Novedades",
+      news_title:"Novedades en el lanzador",
+      news_sub:"El registro, los servidores y una interfaz que se adapta a tu forma de trabajar.",
+      n1_t:"Un registro por instancia",
+      n1_p:"Cada instancia guarda la salida de su último lanzamiento, a un clic.",
+      n2_t:"Servidores Vanilla, Paper, Fabric",
+      n2_p:"Crea un servidor para tus amigos en unos clics, con su jar oficial y su EULA.",
+      n3_t:"Una interfaz a tu medida",
+      n3_p:"Redimensiona la barra lateral, ponla a la izquierda o a la derecha y elige tu color de acento.",
+      tag_reco:"Recomendado para tu sistema",
+      chip1:"Paralelo", chip2:"Caché compartida", chip3:"Reanudación auto",
+      nav_features:"Funciones", nav_news:"Novedades", nav_how:"Cómo funciona", nav_faq:"Preguntas", nav_download:"Descargar",
+      badge:"Gratis · Código abierto · Sin publicidad",
+      h1:"El lanzador de Minecraft <span class=\"grad\">rápido</span> que te deja crear",
+      lead:"Instancias, mods, modpacks, packs de texturas, shaders y OptiFine, todo en un solo lugar. Instala, configura y lanza el juego con unos clics.",
+      cta_main:"Descargar gratis", cta_secondary:"Ver las funciones",
+      trust1:"Windows 10/11 y Linux", trust2:"Java integrado", trust3:"Instalador gráfico", toast:"✓ Tarea terminada",
+      stat1:"gratis, sin suscripción", stat2:"publicidad en el lanzador", stat3:"sistemas: Windows y Linux", stat4:"idiomas disponibles",
+      feat_eyebrow:"Funciones", feat_title:"Todo lo necesario, sin saltar entre sitios", feat_sub:"Un solo lugar para gestionar instancias, añadir contenido y lanzar el juego.",
+      t1_t:"Gestión de instancias al estilo Prism", t1_p:"Grupos, filtro instantáneo, menú contextual: lanzar, abrir la carpeta, duplicar o eliminar con un gesto.",
+      t2_t:"Inicio rápido", t2_p:"Descargas en paralelo y caché compartida entre todas tus instancias.",
+      t3_t:"Mods y modpacks", t3_p:"Búsqueda en Modrinth y CurseForge, dependencias instaladas automáticamente, modpacks con un clic.",
+      t4_t:"Packs, shaders y sugerencias", t4_p:"Los packs más populares para tu versión de Minecraft, instalados directamente en la instancia.",
+      t5_t:"OptiFine sin complicaciones", t5_p:"Abre la página oficial y arrastra el jar descargado al lanzador: lo encuentra solo.",
+      t6_t:"Java instalado por ti", t6_p:"Temurin, GraalVM u Oracle: la versión correcta para cada Minecraft, sin configurar nada.",
+      t7_t:"Personalízalo a tu gusto", t7_p:"Color de acento, tamaño de la interfaz, imagen de fondo que arrastras a la ventana, varias cuentas de Microsoft.",
+      how_eyebrow:"Cómo funciona", how_title:"Tres pasos y a jugar",
+      s1_t:"Descarga el instalador", s1_p:"Elige la versión de tu sistema abajo. Un solo archivo, sin dependencias que instalar a mano.",
+      s2_t:"Elige Java", s2_p:"El instalador ofrece Temurin (recomendado), GraalVM u Oracle. Marca las versiones que necesites.",
+      s3_t:"Crea una instancia y juega", s3_p:"Elige tu versión de Minecraft y tu loader, luego pulsa Jugar. Y listo.",
+      dl_eyebrow:"Descarga", dl_title:"¿Listo para lanzar tu primer mundo?", dl_sub:"Siempre la última versión, publicada en GitHub.", dl_win_p:"Instalador gráfico (.exe) para Windows 10 y 11, 64 bits.",
+      dl_win_warn:"Windows puede mostrar una advertencia de SmartScreen: el instalador aún no está firmado. Haz clic en « Más información » y luego en « Ejecutar de todos modos ».",
+      dl_win_btn:"Descargar para Windows", dl_lin_p:"Instalador gráfico para Linux (x86_64). También instala las bibliotecas necesarias.",
+      dl_lin_note:"Hazlo ejecutable antes de abrirlo:", dl_lin_btn:"Descargar para Linux",
+      more_text:"Todas las versiones y notas de publicación:", more_link:"GitHub Releases",
+      trust_eyebrow:"Confianza", trust_title:"Un proyecto abierto y transparente",
+      tr1_t:"Código abierto", tr1_p:"El código es público en GitHub. Puedes leerlo, compilarlo tú mismo o proponer mejoras.",
+      tr2_t:"Sin publicidad ni rastreo", tr2_p:"El lanzador no muestra publicidad y no envía datos personales para seguirte.",
+      tr3_t:"Independiente", tr3_p:"CrismiLauncher no está afiliado a Mojang Studios ni a Microsoft. El inicio de sesión con cuentas de Microsoft está autorizado por Mojang Studios. Minecraft pertenece a sus creadores.",
+      faq_eyebrow:"Preguntas frecuentes", faq_title:"Las respuestas antes de descargar",
+      q1:"¿Es realmente gratis?", a1:"Sí. El lanzador es gratis, de código abierto y sin publicidad. Para jugar en línea necesitas una cuenta de Microsoft que tenga Minecraft.",
+      q2:"¿Tengo que instalar Java yo mismo?", a2:"No. El instalador ofrece descargar Java (Temurin, GraalVM u Oracle) y lo configura para cada versión de Minecraft.",
+      q3:"Windows muestra una advertencia, ¿es peligroso?", a3:"El instalador aún no está firmado digitalmente, por eso Windows lo señala. El código es público: puedes revisarlo o compilarlo tú mismo.",
+      q4:"¿Qué pasa si desinstalo?", a4:"El programa se retira, pero tus instancias, mundos y ajustes quedan en tu carpeta de datos, así que no pierdes nada.",
+      q5:"¿Puedo usar varias cuentas?", a5:"Sí. Guarda varias cuentas de Microsoft y elige cuál usar desde la página Cuenta.",
+      final_title:"Lanza tu próximo mundo en minutos", final_sub:"Instalación guiada, Java integrado y un lanzador que sigue en tus manos.",
+      footer_note:"CrismiLauncher · proyecto independiente, no afiliado a Mojang Studios ni a Microsoft.", footer_code:"Código fuente", footer_releases:"Versiones",
+      sticky_text:"¿Listo para jugar?"
+    },
+    de: {
+      skip:"Zum Inhalt springen", copy_btn:"Kopieren", copied_btn:"Kopiert ✓",
+      news_eyebrow:"Neuigkeiten",
+      news_title:"Neues im Launcher",
+      news_sub:"Das Protokoll, Server und eine Oberfläche, die sich deiner Arbeitsweise anpasst.",
+      n1_t:"Ein Protokoll pro Instanz",
+      n1_p:"Jede Instanz speichert die Ausgaben ihres letzten Starts, mit einem Klick erreichbar.",
+      n2_t:"Vanilla-, Paper- und Fabric-Server",
+      n2_p:"Erstelle in wenigen Klicks einen Server für deine Freunde, mit offiziellem Jar und EULA.",
+      n3_t:"Eine Oberfläche nach deinem Geschmack",
+      n3_p:"Passe die Seitenleiste in der Größe an, platziere sie links oder rechts und wähle deine Akzentfarbe.",
+      tag_reco:"Für dein System empfohlen",
+      chip1:"Parallel", chip2:"Gemeinsamer Cache", chip3:"Auto-Fortsetzung",
+      nav_features:"Funktionen", nav_news:"Neuigkeiten", nav_how:"So funktioniert's", nav_faq:"Fragen", nav_download:"Herunterladen",
+      badge:"Kostenlos · Open Source · Werbefrei",
+      h1:"Der <span class=\"grad\">schnelle</span> Minecraft-Launcher, mit dem du erschaffst",
+      lead:"Instanzen, Mods, Modpacks, Texturpakete, Shader und OptiFine, alles an einem Ort. Installiere, konfiguriere und starte das Spiel mit wenigen Klicks.",
+      cta_main:"Kostenlos herunterladen", cta_secondary:"Funktionen ansehen",
+      trust1:"Windows 10/11 und Linux", trust2:"Integriertes Java", trust3:"Grafischer Installer", toast:"✓ Aufgabe abgeschlossen",
+      stat1:"kostenlos, ohne Abo", stat2:"Werbung im Launcher", stat3:"Systeme: Windows und Linux", stat4:"verfügbare Sprachen",
+      feat_eyebrow:"Funktionen", feat_title:"Alles, was du brauchst, ohne zwischen Seiten zu springen", feat_sub:"Ein Ort für Instanzen, Inhalte und den Spielstart.",
+      t1_t:"Instanzverwaltung im Prism-Stil", t1_p:"Gruppen, Sofortfilter, Kontextmenü: starten, Ordner öffnen, duplizieren oder löschen mit einem Klick.",
+      t2_t:"Schneller Start", t2_p:"Parallele Downloads und ein Cache, der alle deine Instanzen teilt.",
+      t3_t:"Mods und Modpacks", t3_p:"Suche auf Modrinth und CurseForge, Abhängigkeiten werden automatisch installiert, Modpacks mit einem Klick.",
+      t4_t:"Pakete, Shader und Vorschläge", t4_p:"Die beliebtesten Pakete für deine Minecraft-Version, direkt in die Instanz installiert.",
+      t5_t:"OptiFine ohne Suche", t5_p:"Öffne die offizielle Seite und ziehe die heruntergeladene JAR in den Launcher: er findet sie selbst.",
+      t6_t:"Java für dich installiert", t6_p:"Temurin, GraalVM oder Oracle: die passende Version für jedes Minecraft, ohne Einrichtung.",
+      t7_t:"Ganz nach deinem Geschmack", t7_p:"Akzentfarbe, Oberflächengröße, ein Hintergrundbild per Drag & Drop, mehrere Microsoft-Konten.",
+      how_eyebrow:"So funktioniert's", how_title:"Drei Schritte, dann spielst du",
+      s1_t:"Installer herunterladen", s1_p:"Wähle unten dein System. Eine Datei, keine Abhängigkeiten von Hand.",
+      s2_t:"Java wählen", s2_p:"Der Installer bietet Temurin (empfohlen), GraalVM oder Oracle. Markiere die Versionen, die du brauchst.",
+      s3_t:"Instanz erstellen und spielen", s3_p:"Wähle deine Minecraft-Version und deinen Loader, dann klicke auf Spielen. Fertig.",
+      dl_eyebrow:"Download", dl_title:"Bereit, deine erste Welt zu starten?", dl_sub:"Immer die neueste Version, veröffentlicht auf GitHub.", dl_win_p:"Grafischer Installer (.exe) für Windows 10 und 11, 64 Bit.",
+      dl_win_warn:"Windows zeigt möglicherweise eine SmartScreen-Warnung: Der Installer ist noch nicht signiert. Klicke auf „Weitere Informationen“ und dann auf „Trotzdem ausführen“.",
+      dl_win_btn:"Für Windows herunterladen", dl_lin_p:"Grafischer Installer für Linux (x86_64). Er installiert auch die nötigen Bibliotheken.",
+      dl_lin_note:"Mache ihn vor dem Start ausführbar:", dl_lin_btn:"Für Linux herunterladen",
+      more_text:"Alle Versionen und Versionshinweise:", more_link:"GitHub Releases",
+      trust_eyebrow:"Vertrauen", trust_title:"Ein offenes und transparentes Projekt",
+      tr1_t:"Open Source", tr1_p:"Der Code ist öffentlich auf GitHub. Lies ihn, baue ihn selbst oder schlage Verbesserungen vor.",
+      tr2_t:"Keine Werbung, kein Tracking", tr2_p:"Der Launcher zeigt keine Werbung und sendet keine persönlichen Daten zur Verfolgung.",
+      tr3_t:"Unabhängig", tr3_p:"CrismiLauncher ist nicht mit Mojang Studios oder Microsoft verbunden. Die Anmeldung mit Microsoft-Konten ist von Mojang Studios autorisiert. Minecraft gehört seinen Schöpfern.",
+      faq_eyebrow:"Häufige Fragen", faq_title:"Antworten, bevor du herunterlädst",
+      q1:"Ist es wirklich kostenlos?", a1:"Ja. Der Launcher ist kostenlos, Open Source und werbefrei. Zum Online-Spielen brauchst du ein Microsoft-Konto mit Minecraft.",
+      q2:"Muss ich Java selbst installieren?", a2:"Nein. Der Installer bietet an, Java (Temurin, GraalVM oder Oracle) herunterzuladen und für jede Minecraft-Version einzurichten.",
+      q3:"Windows zeigt eine Warnung, ist das gefährlich?", a3:"Der Installer ist noch nicht digital signiert, deshalb meldet Windows ihn. Der Code ist öffentlich: du kannst ihn prüfen oder selbst bauen.",
+      q4:"Was passiert beim Deinstallieren?", a4:"Das Programm wird entfernt, aber deine Instanzen, Welten und Einstellungen bleiben im Datenordner erhalten.",
+      q5:"Kann ich mehrere Konten nutzen?", a5:"Ja. Speichere mehrere Microsoft-Konten und wähle auf der Konto-Seite, welches du verwenden willst.",
+      final_title:"Starte deine nächste Welt in wenigen Minuten", final_sub:"Geführte Installation, integriertes Java und ein Launcher, der in deiner Hand bleibt.",
+      footer_note:"CrismiLauncher · unabhängiges Projekt, nicht mit Mojang Studios oder Microsoft verbunden.", footer_code:"Quellcode", footer_releases:"Versionen",
+      sticky_text:"Bereit zum Spielen?"
+    },
+    pt: {
+      skip:"Ir para o conteúdo", copy_btn:"Copiar", copied_btn:"Copiado ✓",
+      news_eyebrow:"Novidades",
+      news_title:"Novidades no lançador",
+      news_sub:"O registro, os servidores e uma interface que se adapta ao seu jeito de trabalhar.",
+      n1_t:"Um registro por instância",
+      n1_p:"Cada instância guarda a saída do último lançamento, a um clique.",
+      n2_t:"Servidores Vanilla, Paper, Fabric",
+      n2_p:"Crie um servidor para os seus amigos em poucos cliques, com o jar oficial e a EULA.",
+      n3_t:"Uma interface do seu tamanho",
+      n3_p:"Redimensione a barra lateral, coloque-a à esquerda ou à direita e escolha a sua cor de destaque.",
+      tag_reco:"Recomendado para o seu sistema",
+      chip1:"Paralelo", chip2:"Cache compartilhado", chip3:"Retomada automática",
+      nav_features:"Recursos", nav_news:"Novidades", nav_how:"Como funciona", nav_faq:"Perguntas", nav_download:"Baixar",
+      badge:"Grátis · Código aberto · Sem anúncios",
+      h1:"O lançador de Minecraft <span class=\"grad\">rápido</span> que deixa você criar",
+      lead:"Instâncias, mods, modpacks, packs de textura, shaders e OptiFine, tudo em um só lugar. Instale, configure e inicie o jogo com poucos cliques.",
+      cta_main:"Baixar de graça", cta_secondary:"Ver os recursos",
+      trust1:"Windows 10/11 e Linux", trust2:"Java integrado", trust3:"Instalador gráfico", toast:"✓ Tarefa concluída",
+      stat1:"grátis, sem assinatura", stat2:"anúncios no lançador", stat3:"sistemas: Windows e Linux", stat4:"idiomas disponíveis",
+      feat_eyebrow:"Recursos", feat_title:"Tudo o que você precisa, sem pular entre sites", feat_sub:"Um só lugar para gerenciar instâncias, adicionar conteúdo e iniciar o jogo.",
+      t1_t:"Gerenciamento de instâncias estilo Prism", t1_p:"Grupos, filtro instantâneo, menu de contexto: iniciar, abrir a pasta, duplicar ou excluir com um gesto.",
+      t2_t:"Início rápido", t2_p:"Downloads em paralelo e um cache compartilhado entre todas as suas instâncias.",
+      t3_t:"Mods e modpacks", t3_p:"Busca no Modrinth e no CurseForge, dependências instaladas automaticamente, modpacks com um clique.",
+      t4_t:"Packs, shaders e sugestões", t4_p:"Os packs mais populares para a sua versão do Minecraft, instalados direto na instância.",
+      t5_t:"OptiFine sem complicação", t5_p:"Abra a página oficial e arraste o jar baixado para o lançador: ele encontra sozinho.",
+      t6_t:"Java instalado para você", t6_p:"Temurin, GraalVM ou Oracle: a versão certa para cada Minecraft, sem configurar nada.",
+      t7_t:"Personalize do seu jeito", t7_p:"Cor de destaque, tamanho da interface, imagem de fundo arrastada para a janela, várias contas Microsoft.",
+      how_eyebrow:"Como funciona", how_title:"Três passos e você joga",
+      s1_t:"Baixe o instalador", s1_p:"Escolha a versão do seu sistema abaixo. Um único arquivo, sem dependências para instalar à mão.",
+      s2_t:"Escolha o Java", s2_p:"O instalador oferece Temurin (recomendado), GraalVM ou Oracle. Marque as versões de que precisar.",
+      s3_t:"Crie uma instância e jogue", s3_p:"Escolha a versão do Minecraft e o seu loader, depois clique em Jogar. Pronto.",
+      dl_eyebrow:"Download", dl_title:"Pronto para iniciar o seu primeiro mundo?", dl_sub:"Sempre a versão mais recente, publicada no GitHub.", dl_win_p:"Instalador gráfico (.exe) para Windows 10 e 11, 64 bits.",
+      dl_win_warn:"O Windows pode mostrar um aviso do SmartScreen: o instalador ainda não é assinado. Clique em « Informações adicionais » e depois em « Executar mesmo assim ».",
+      dl_win_btn:"Baixar para Windows", dl_lin_p:"Instalador gráfico para Linux (x86_64). Ele também instala as bibliotecas necessárias.",
+      dl_lin_note:"Torne-o executável antes de abrir:", dl_lin_btn:"Baixar para Linux",
+      more_text:"Todas as versões e notas de lançamento:", more_link:"GitHub Releases",
+      trust_eyebrow:"Confiança", trust_title:"Um projeto aberto e transparente",
+      tr1_t:"Código aberto", tr1_p:"O código é público no GitHub. Leia, compile você mesmo ou sugira melhorias.",
+      tr2_t:"Sem anúncios nem rastreio", tr2_p:"O lançador não exibe anúncios e não envia dados pessoais para rastrear você.",
+      tr3_t:"Independente", tr3_p:"O CrismiLauncher não é afiliado à Mojang Studios nem à Microsoft. O login com contas Microsoft é autorizado pela Mojang Studios. O Minecraft pertence aos seus criadores.",
+      faq_eyebrow:"Perguntas frequentes", faq_title:"As respostas antes de baixar",
+      q1:"É realmente grátis?", a1:"Sim. O lançador é grátis, de código aberto e sem anúncios. Para jogar online, é preciso uma conta Microsoft que tenha o Minecraft.",
+      q2:"Preciso instalar o Java sozinho?", a2:"Não. O instalador oferece baixar o Java (Temurin, GraalVM ou Oracle) e configura para cada versão do Minecraft.",
+      q3:"O Windows mostra um aviso, é perigoso?", a3:"O instalador ainda não é assinado digitalmente, por isso o Windows o sinaliza. O código é público: você pode verificá-lo ou compilá-lo.",
+      q4:"O que acontece se eu desinstalar?", a4:"O programa é removido, mas as instâncias, mundos e configurações ficam na sua pasta de dados, então nada se perde.",
+      q5:"Posso usar várias contas?", a5:"Sim. Salve várias contas Microsoft e escolha qual usar na página Conta.",
+      final_title:"Inicie o seu próximo mundo em minutos", final_sub:"Instalação guiada, Java integrado e um lançador que fica nas suas mãos.",
+      footer_note:"CrismiLauncher · projeto independente, não afiliado à Mojang Studios nem à Microsoft.", footer_code:"Código-fonte", footer_releases:"Versões",
+      sticky_text:"Pronto para jogar?"
+    }
+  };
+
+  function applyLang(lang) {
+    const dict = T[lang] || T.fr;
+    document.documentElement.lang = lang;
+    document.querySelectorAll("[data-i18n]").forEach(el => {
+      const v = dict[el.dataset.i18n];
+      if (v !== undefined) el.textContent = v;
+    });
+    document.querySelectorAll("[data-i18n-html]").forEach(el => {
+      const v = dict[el.dataset.i18nHtml];
+      if (v !== undefined) el.innerHTML = v;
+    });
+    document.getElementById("lang").value = lang;
+    localStorage.setItem("crismi-lang", lang);
+  }
+  const browserLang = (navigator.language || "fr").slice(0, 2);
+  const startLang = localStorage.getItem("crismi-lang") || (T[browserLang] ? browserLang : "fr");
+  document.getElementById("lang").addEventListener("change", e => applyLang(e.target.value));
+  applyLang(startLang);
+
+  // Mettre en avant l'installeur du système du visiteur, uniquement si la détection est sûre.
+  // 1) navigator.userAgentData (Chrome, Edge) donne la plateforme ; 2) sinon le user-agent.
+  // Sur Android, iPhone, iPad, ChromeOS ou un système inconnu : aucune mise en avant.
+  function detectOS() {
+    const uad = navigator.userAgentData;
+    if (uad && uad.platform) {
+      if (/^Windows$/i.test(uad.platform)) return "win";
+      if (/^Linux$/i.test(uad.platform)) return "lin";
+      return null;
+    }
+    const ua = navigator.userAgent || "";
+    if (/Android|iPhone|iPad|iPod|CrOS/i.test(ua)) return null;
+    if (/Windows NT/i.test(ua)) return "win";
+    if (/X11|Linux/i.test(ua)) return "lin";
+    return null;
+  }
+  const os = detectOS();
+  if (os) {
+    const card = document.getElementById(os === "win" ? "dl-win" : "dl-lin");
+    card.classList.add("recommended");
+    card.querySelector(".tag").hidden = false;
+  }
+
+  // Bouton « Copier » de la commande chmod
+  const copyBtn = document.getElementById("copy-cmd");
+  if (copyBtn) {
+    copyBtn.addEventListener("click", async () => {
+      const cmd = copyBtn.closest(".cmd").querySelector("code").textContent;
+      try { await navigator.clipboard.writeText(cmd); } catch (e) { return; }
+      const lang = document.documentElement.lang || "fr";
+      const done = (T[lang] || T.fr).copied_btn;
+      copyBtn.textContent = done;
+      copyBtn.classList.add("done");
+      setTimeout(() => {
+        copyBtn.textContent = (T[lang] || T.fr).copy_btn;
+        copyBtn.classList.remove("done");
+      }, 1600);
+    });
+  }
+
+  // Dernière version publiée
   fetch("https://api.github.com/repos/" + REPO + "/releases/latest")
     .then(r => r.ok ? r.json() : null)
-    .then(d => { if (d && d.tag_name) document.getElementById("ver").textContent = d.tag_name; })
-    .catch(() => {});
+    .then(d => {
+      if (d && d.tag_name) {
+        const line = document.getElementById("ver-line");
+        line.textContent = (startLang === "en" ? "Current version: " : startLang === "de" ? "Aktuelle Version: " : startLang === "es" ? "Versión actual: " : startLang === "pt" ? "Versão atual: " : "Version actuelle : ") + d.tag_name;
+      }
+    }).catch(() => {});
 
   // Apparition au défilement
   const io = new IntersectionObserver(entries => {
     entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
   }, { threshold: 0.12 });
-  document.querySelectorAll(".fade").forEach(el => io.observe(el));
+  document.querySelectorAll(".reveal").forEach(el => io.observe(el));
+
+  // Barre d'action fixe : apparaît après le premier écran
+  const sticky = document.getElementById("sticky");
+  const onScroll = () => sticky.classList.toggle("show", window.scrollY > window.innerHeight * 0.8);
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  // Effet 3D de la fenêtre et lumière qui suit la souris sur les cartes
+  const tilt = document.getElementById("tilt");
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduce && tilt && window.matchMedia("(min-width: 981px)").matches) {
+    document.querySelector(".stage").addEventListener("mousemove", e => {
+      const r = tilt.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width - 0.5;
+      const y = (e.clientY - r.top) / r.height - 0.5;
+      tilt.style.transform = `rotateY(${x * 2}deg) rotateX(${-y * 1.5}deg)`;
+    });
+    document.querySelector(".stage").addEventListener("mouseleave", () => { tilt.style.transform = ""; });
+  }
+  if (!reduce) {
+    document.querySelectorAll(".tile").forEach(t => {
+      t.addEventListener("mousemove", e => {
+        const r = t.getBoundingClientRect();
+        t.style.setProperty("--mx", (e.clientX - r.left) + "px");
+        t.style.setProperty("--my", (e.clientY - r.top) + "px");
+      });
+    });
+  }
 </script>
 </body>
 </html>

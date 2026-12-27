@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://crismiqui07-hash.github.io/CrismiLauncher/sitemap.xml
