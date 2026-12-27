@@ -110,27 +110,27 @@
     <div class="dl fade">
       <h3>Windows</h3>
       <p>Installeur graphique (.exe).</p>
-      <a class="btn" href="https://github.com/crismiqui07-hash/crismilauncher/releases/latest/download/CrismiLauncher-Setup-windows-x86_64.exe">Télécharger pour Windows</a>
+      <a class="btn" href="https://github.com/OWNER/REPO/releases/latest/download/CrismiLauncher-Setup-windows-x86_64.exe">Télécharger pour Windows</a>
       <div class="warn">Windows peut afficher un avertissement SmartScreen : l'installeur n'est pas encore signé. Clique sur « Informations complémentaires », puis « Exécuter quand même ».</div>
     </div>
     <div class="dl fade">
       <h3>Linux</h3>
       <p>Installeur graphique (x86_64). Rends-le exécutable avant de le lancer.</p>
-      <a class="btn" href="https://github.com/crismiqui07-hash/crismilauncher/releases/latest/download/CrismiLauncher-Setup-linux-x86_64">Télécharger pour Linux</a>
+      <a class="btn" href="https://github.com/OWNER/REPO/releases/latest/download/CrismiLauncher-Setup-linux-x86_64">Télécharger pour Linux</a>
       <p class="note">Commande : chmod +x CrismiLauncher-Setup-linux-x86_64</p>
     </div>
   </div>
-  <p class="note fade">Toutes les versions et les notes de sortie : <a href="https://github.com/crismiqui07-hash/crismilauncher/releases">GitHub Releases</a>.</p>
+  <p class="note fade">Toutes les versions et les notes de sortie : <a href="https://github.com/OWNER/REPO/releases">GitHub Releases</a>.</p>
 </section>
 
 <footer>
   <span>CrismiLauncher · projet indépendant, non affilié à Mojang Studios ni à Microsoft.</span>
-  <span><a href="https://github.com/crismiqui07-hash/crismilauncher">Code source</a></span>
+  <span><a href="https://github.com/OWNER/REPO">Code source</a></span>
 </footer>
 
 <script>
-  // Remplace crismiqui07-hash/crismilauncher par ton dépôt GitHub (ex. crismiqui/crismilauncher)
-  const REPO = "crismiqui07-hash/crismilauncher";
+  // Remplace OWNER/REPO par ton dépôt GitHub (ex. crismiqui/crismilauncher)
+  const REPO = "OWNER/REPO";
   fetch("https://api.github.com/repos/" + REPO + "/releases/latest")
     .then(r => r.ok ? r.json() : null)
     .then(d => { if (d && d.tag_name) document.getElementById("ver").textContent = d.tag_name; })
