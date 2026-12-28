@@ -7,7 +7,7 @@ mod i18n;
 use i18n::{t, Lang};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -28,7 +28,15 @@ const GREEN: Color32 = Color32::from_rgb(110, 200, 130);
 const RED: Color32 = Color32::from_rgb(230, 100, 100);
 /// Couleur d'accent principale de l'interface (indigo moderne), utilisée pour la
 /// sélection, les liens, le survol/actif des widgets et la navigation.
-const ACCENT: Color32 = Color32::from_rgb(124, 122, 255);
+static ACCENT_RGB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x007c_7aff);
+/// Couleur d'accent de l'interface (réglable dans les paramètres).
+fn accent() -> Color32 {
+    let v = ACCENT_RGB.load(Ordering::SeqCst).to_be_bytes();
+    Color32::from_rgb(v[1], v[2], v[3])
+}
+fn set_accent(c: Color32) {
+    ACCENT_RGB.store(u32::from_be_bytes([0, c.r(), c.g(), c.b()]), Ordering::SeqCst);
+}
 /// Accent secondaire (survols, petites mises en avant).
 const ACCENT_2: Color32 = Color32::from_rgb(94, 230, 235);
 
@@ -87,16 +95,16 @@ fn apply_modern_style(ctx: &egui::Context, dark: bool) {
     visuals.window_rounding = egui::Rounding::same(14.0);
     visuals.menu_rounding = egui::Rounding::same(10.0);
 
-    visuals.selection.bg_fill = ACCENT.gamma_multiply(if dark { 0.55 } else { 0.35 });
-    visuals.selection.stroke = egui::Stroke::new(1.2_f32, ACCENT);
-    visuals.hyperlink_color = ACCENT;
+    visuals.selection.bg_fill = accent().gamma_multiply(if dark { 0.55 } else { 0.35 });
+    visuals.selection.stroke = egui::Stroke::new(1.2_f32, accent());
+    visuals.hyperlink_color = accent();
 
-    visuals.widgets.hovered.weak_bg_fill = ACCENT.gamma_multiply(if dark { 0.14 } else { 0.10 });
-    visuals.widgets.hovered.bg_fill = ACCENT.gamma_multiply(if dark { 0.20 } else { 0.15 });
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.6));
-    visuals.widgets.active.bg_fill = ACCENT.gamma_multiply(if dark { 0.32 } else { 0.24 });
-    visuals.widgets.active.weak_bg_fill = ACCENT.gamma_multiply(if dark { 0.26 } else { 0.20 });
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.2_f32, ACCENT);
+    visuals.widgets.hovered.weak_bg_fill = accent().gamma_multiply(if dark { 0.14 } else { 0.10 });
+    visuals.widgets.hovered.bg_fill = accent().gamma_multiply(if dark { 0.20 } else { 0.15 });
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, accent().gamma_multiply(0.6));
+    visuals.widgets.active.bg_fill = accent().gamma_multiply(if dark { 0.32 } else { 0.24 });
+    visuals.widgets.active.weak_bg_fill = accent().gamma_multiply(if dark { 0.26 } else { 0.20 });
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.2_f32, accent());
 
     if dark {
         visuals.panel_fill = Color32::from_rgb(19, 21, 30);
@@ -318,6 +326,7 @@ struct InstanceInfo {
     version: String,
     loader: String,
     loader_version: String,
+    last_played: u64,
 }
 
 impl InstanceInfo {
@@ -371,6 +380,7 @@ enum Tab {
     Play,
     Mods,
     Packs,
+    Journal,
     Config,
 }
 
@@ -382,6 +392,7 @@ enum View {
     #[allow(dead_code)]
     NewInstance,
     Modpacks,
+    Servers,
     Journal,
     Account,
     Settings,
@@ -412,6 +423,13 @@ struct App {
     optifine_path: String,
     /// Jars OptiFine trouvés dans le dossier Téléchargements
     optifine_found: Vec<PathBuf>,
+    /// Création de serveur : nom, type (0 vanilla, 1 paper, 2 fabric), version, EULA
+    srv_name: String,
+    srv_kind: usize,
+    srv_mc: String,
+    srv_eula: bool,
+    /// Barre latérale à droite (sinon à gauche)
+    sidebar_right: bool,
     /// Filtre de la liste d'instances (barre latérale)
     inst_filter: String,
     /// Instance en attente de confirmation de suppression
@@ -452,6 +470,12 @@ struct App {
     md_cache: CommonMarkCache,
     client_id: String,
     background: usize,
+    /// Apparence personnalisable : couleur d'accent, taille de l'interface, image de fond
+    ui_accent: Color32,
+    ui_zoom: f32,
+    bg_custom: String,
+    /// Comptes enregistrés (dossier accounts/), le compte actif est dans account
+    accounts_list: Vec<String>,
     source: usize,
     cf_key: String,
     lang: Lang,
@@ -527,6 +551,10 @@ impl App {
         let mut app = App {
             client_id: read_client_id(&data).unwrap_or_default(),
             background: read_background(&data).unwrap_or(0),
+            ui_accent: read_accent(&data).unwrap_or(Color32::from_rgb(124, 122, 255)),
+            ui_zoom: read_cfg_value(&data, "zoom").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+            bg_custom: read_cfg_value(&data, "bg_custom").and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
+            accounts_list: Vec::new(),
             source: 0,
             cf_id: String::new(),
             install_user: read_global(&g_data, "username").unwrap_or_else(|| "Player".into()),
@@ -582,6 +610,11 @@ impl App {
             pack_suggested: String::new(),
             optifine_path: String::new(),
             optifine_found: Vec::new(),
+            srv_name: String::new(),
+            srv_kind: 0,
+            srv_mc: "1.21.1".to_string(),
+            srv_eula: false,
+            sidebar_right: read_cfg_value(dirs.data_dir(), "sidebar_side").and_then(|v| v.as_str().map(|s| s == "right")).unwrap_or(false),
             inst_filter: String::new(),
             delete_target: None,
             view: View::Home,
@@ -712,6 +745,15 @@ impl App {
             .ok()
             .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
             .and_then(|v| v["name"].as_str().map(String::from));
+        let mut names: Vec<String> = std::fs::read_dir(self.data.join("accounts"))
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".json").map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        self.accounts_list = names;
     }
 
     /// Enregistre l'identifiant Azure avancé (vide = identifiant officiel).
@@ -727,6 +769,10 @@ impl App {
             "username": self.username.trim(),
             "memory": self.memory.trim(),
             "java": self.java.trim(),
+            "accent": format!("#{:02x}{:02x}{:02x}", self.ui_accent.r(), self.ui_accent.g(), self.ui_accent.b()),
+            "zoom": self.ui_zoom,
+            "bg_custom": self.bg_custom,
+            "sidebar_side": if self.sidebar_right { "right" } else { "left" },
         })
         .to_string();
         match std::fs::create_dir_all(&self.data)
@@ -747,6 +793,125 @@ impl App {
             args.push("--offline".into());
         }
         args
+    }
+
+    /// Serveurs : création (Vanilla, Paper, Fabric), liste, dossier et suppression.
+    fn servers_view(&mut self, ui: &mut egui::Ui, busy: bool, actions: &mut Vec<Action>) {
+        let card_fill = if ui.visuals().dark_mode { Color32::from_rgb(26, 30, 42) } else { Color32::WHITE };
+        let card_stroke = ui.visuals().widgets.noninteractive.bg_stroke.color;
+        ui.heading("Serveurs");
+        ui.weak("Serveurs locaux pour jouer entre amis. Chaque serveur a son propre dossier.");
+        ui.add_space(12.0);
+
+        egui::Frame::none()
+            .fill(card_fill)
+            .stroke(egui::Stroke::new(1.0_f32, card_stroke))
+            .rounding(egui::Rounding::same(14.0))
+            .inner_margin(egui::Margin::same(16.0))
+            .show(ui, |ui| {
+                ui.strong("Créer un serveur");
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label("Nom");
+                    ui.add(egui::TextEdit::singleline(&mut self.srv_name).desired_width(170.0));
+                    ui.label("Type");
+                    let labels = ["Vanilla (officiel)", "Paper", "Fabric"];
+                    egui::ComboBox::from_id_salt("srv_kind")
+                        .selected_text(labels[self.srv_kind])
+                        .width(160.0)
+                        .show_ui(ui, |ui| {
+                            for (i, l) in labels.iter().enumerate() {
+                                ui.selectable_value(&mut self.srv_kind, i, *l);
+                            }
+                        });
+                    ui.label("Version");
+                    ui.add(egui::TextEdit::singleline(&mut self.srv_mc).desired_width(90.0));
+                });
+                ui.add_space(6.0);
+                ui.checkbox(&mut self.srv_eula, "J'accepte l'EULA de Minecraft (aka.ms/MinecraftEULA)");
+                ui.add_space(6.0);
+                let kind = ["vanilla", "paper", "fabric"][self.srv_kind];
+                let ready = !busy && !self.srv_name.trim().is_empty() && !self.srv_mc.trim().is_empty();
+                if ui.add_enabled(ready, egui::Button::new("Créer le serveur").min_size(egui::vec2(180.0, 32.0))).clicked() {
+                    let mut args = vec![
+                        "server".to_string(),
+                        "create".to_string(),
+                        self.srv_name.trim().to_string(),
+                        kind.to_string(),
+                        self.srv_mc.trim().to_string(),
+                    ];
+                    if self.srv_eula {
+                        args.push("--accept-eula".to_string());
+                    }
+                    actions.push(Action::Cli(args));
+                }
+                ui.weak("Le jar est téléchargé depuis les sites officiels (Mojang, PaperMC, Fabric).");
+            });
+
+        ui.add_space(18.0);
+        section_label(ui, "Mes serveurs");
+        let servers = read_servers(&self.data);
+        if servers.is_empty() {
+            ui.weak("Aucun serveur pour le moment.");
+        }
+        for (name, kind, mc) in servers {
+            egui::Frame::none()
+                .fill(card_fill)
+                .stroke(egui::Stroke::new(1.0_f32, card_stroke))
+                .rounding(egui::Rounding::same(12.0))
+                .inner_margin(egui::Margin::same(12.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&name).strong());
+                            ui.weak(format!("{kind} · Minecraft {mc}"));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Supprimer").clicked() {
+                                actions.push(Action::Cli(vec!["server".into(), "remove".into(), name.clone()]));
+                            }
+                            if ui.small_button("Ouvrir le dossier").clicked() {
+                                open_folder(&self.data.join("servers").join(&name));
+                            }
+                        });
+                    });
+                });
+            ui.add_space(6.0);
+        }
+        ui.add_space(10.0);
+        ui.weak("Pour démarrer un serveur : crismilauncher server start <nom>, depuis un terminal.");
+    }
+
+    /// Journal d'une instance : sorties du dernier lancement (fichier logs/latest.log).
+    fn instance_journal(&mut self, ui: &mut egui::Ui, name: &str) {
+        let file = self.data.join("instances").join(name).join("logs").join("latest.log");
+        ui.horizontal(|ui| {
+            ui.strong("Journal de l'instance");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Vider").clicked() {
+                    let _ = std::fs::remove_file(&file);
+                }
+                if ui.small_button("Copier").clicked() {
+                    let text = std::fs::read_to_string(&file).unwrap_or_default();
+                    ui.ctx().copy_text(text);
+                }
+            });
+        });
+        ui.separator();
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        if lines.is_empty() {
+            ui.weak("Aucun journal pour cette instance. Lance-la pour voir ses sorties ici.");
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .stick_to_bottom(true)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for line in lines.iter().rev().take(600).collect::<Vec<_>>().into_iter().rev() {
+                    ui.label(RichText::new(*line).monospace().color(log_color(ui, line)));
+                }
+            });
     }
 
     /// Onglet Packs : resource packs et shader packs (recherche Modrinth, installés), OptiFine.
@@ -998,7 +1163,10 @@ impl App {
                 self.was_busy = true;
                 run_job(self.cli.clone(), args, self.log.clone(), self.busy.clone());
             }
-            Action::Launch(name, args) => run_launch(self.cli.clone(), args, name, self.log.clone(), self.running.clone()),
+            Action::Launch(name, args) => {
+                let file = self.data.join("instances").join(&name).join("logs").join("latest.log");
+                run_launch(self.cli.clone(), args, name, self.log.clone(), self.running.clone(), file);
+            }
             Action::Stop(name) => stop_instance(&self.running, &name, &self.log),
         }
     }
@@ -1014,6 +1182,23 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
+        // Apparence : couleur d'accent (thème recalculé) et taille de l'interface
+        if accent() != self.ui_accent {
+            set_accent(self.ui_accent);
+            self.theme_applied = !self.dark;
+        }
+        ctx.set_zoom_factor(self.ui_zoom);
+        // Glisser une image dans la fenêtre : elle devient le fond d'écran
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        for path in dropped {
+            let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+                self.bg_custom = path.to_string_lossy().into_owned();
+                self.background = 9;
+                self.bg_index = None;
+                self.save_client_id();
+            }
+        }
         // Raccourcis : Ctrl+N nouvelle instance, F5 actualiser, Ctrl+F chercher, Échap fermer
         if ctx.input(|i| i.key_pressed(egui::Key::N) && i.modifiers.command) {
             self.create_open = true;
@@ -1057,8 +1242,11 @@ impl eframe::App for App {
         // Fond d'écran : seul le fond choisi est décodé et gardé en mémoire
         if self.bg_index != Some(self.background) {
             self.bg_index = Some(self.background);
-            self.bg_current = background_bytes(self.background)
-                .and_then(|b| decode_background(ctx, self.background, b));
+            self.bg_current = if self.background == 9 {
+                std::fs::read(&self.bg_custom).ok().and_then(|b| decode_background(ctx, 9, &b))
+            } else {
+                background_bytes(self.background).and_then(|b| decode_background(ctx, self.background, b))
+            };
         }
         let bg = self.bg_current.is_some();
         if let Some((tex, size)) = &self.bg_current {
@@ -1168,7 +1356,7 @@ impl eframe::App for App {
                     ui.add_space(4.0);
                     if busy {
                         let label = if self.login_active { "Connexion en cours…" } else { "Tâche en cours…" };
-                        chip(ui, label, ACCENT);
+                        chip(ui, label, accent());
                         ui.spinner();
                     }
                     if !running_now.is_empty() {
@@ -1184,10 +1372,12 @@ impl eframe::App for App {
         });
 
         // ---------- Navigation : nouvelle instance, instances, paramètres et compte ----------
-        egui::SidePanel::left("nav")
+        let sidebar = if self.sidebar_right { egui::SidePanel::right("nav") } else { egui::SidePanel::left("nav") };
+        sidebar
             .frame(frame_for(ctx, bg, dark, false))
-            .resizable(false)
-            .exact_width(240.0)
+            .resizable(true)
+            .default_width(240.0)
+            .width_range(190.0..=380.0)
             .show(ctx, |ui| {
                 ui.add_space(6.0);
                 let width = ui.available_width();
@@ -1226,11 +1416,11 @@ impl eframe::App for App {
                         if nav_item(ui, Ico::Package, t(self.lang, "nav_modpacks"), self.view == View::Modpacks).clicked() {
                             self.view = View::Modpacks;
                         }
+                        if nav_item(ui, Ico::Cube, "Serveurs", self.view == View::Servers).clicked() {
+                            self.view = View::Servers;
+                        }
                         ui.add_space(10.0);
                         section_label(ui, t(self.lang, "sec_account"));
-                        if nav_item(ui, Ico::Journal, t(self.lang, "nav_journal"), self.view == View::Journal).clicked() {
-                            self.view = View::Journal;
-                        }
                         if nav_item(ui, Ico::User, t(self.lang, "nav_account"), self.view == View::Account).clicked() {
                             self.view = View::Account;
                         }
@@ -1380,8 +1570,8 @@ impl eframe::App for App {
                         ui.vertical_centered(|ui| {
                             ui.add_space((ui.available_height() * 0.28).max(40.0));
                             let (logo, _) = ui.allocate_exact_size(egui::vec2(72.0, 72.0), egui::Sense::hover());
-                            ui.painter().circle_filled(logo.center(), 34.0, ACCENT.gamma_multiply(0.25));
-                            ui.painter().circle_filled(logo.center(), 22.0, ACCENT);
+                            ui.painter().circle_filled(logo.center(), 34.0, accent().gamma_multiply(0.25));
+                            ui.painter().circle_filled(logo.center(), 22.0, accent());
                             ui.painter().circle_filled(logo.center() + egui::vec2(5.0, -5.0), 9.0, ACCENT_2);
                             ui.add_space(14.0);
                             ui.heading(t(self.lang, "no_instance"));
@@ -1400,6 +1590,7 @@ impl eframe::App for App {
                             ui.selectable_value(&mut self.tab, Tab::Play, RichText::new(t(self.lang, "tab_play")).size(15.0));
                             ui.selectable_value(&mut self.tab, Tab::Mods, RichText::new(t(self.lang, "tab_mods")).size(15.0));
                             ui.selectable_value(&mut self.tab, Tab::Packs, RichText::new("Packs").size(15.0));
+                            ui.selectable_value(&mut self.tab, Tab::Journal, RichText::new("Journal").size(15.0));
                             ui.selectable_value(&mut self.tab, Tab::Config, RichText::new(t(self.lang, "tab_config")).size(15.0));
                         });
                         ui.separator();
@@ -1424,6 +1615,9 @@ impl eframe::App for App {
                                     self.packs_view(ui, &mut actions, &inst);
                                 });
                             }
+                            Tab::Journal => {
+                                self.instance_journal(ui, &inst.name);
+                            }
                             Tab::Config => {
                                 egui::ScrollArea::vertical().show(ui, |ui| {
                                     self.config_view(ui, busy, is_running, &mut actions, &inst);
@@ -1435,6 +1629,11 @@ impl eframe::App for App {
                 View::Home => {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         self.home_view(ui, busy, &running_now, &mut actions);
+                    });
+                }
+                View::Servers => {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        self.servers_view(ui, busy, &mut actions);
                     });
                 }
                 View::NewInstance => {
@@ -1738,6 +1937,57 @@ impl App {
         ui.checkbox(&mut self.offline, "[dev] Jouer hors ligne (sans compte Microsoft)");
 
         ui.add_space(18.0);
+        ui.strong("Personnalisation");
+        ui.add_space(4.0);
+        egui::Grid::new("custom_settings").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
+            ui.label("Couleur d'accent");
+            ui.horizontal(|ui| {
+                let before = self.ui_accent;
+                ui.color_edit_button_srgba(&mut self.ui_accent);
+                if ui.small_button("Réinitialiser").clicked() {
+                    self.ui_accent = Color32::from_rgb(124, 122, 255);
+                }
+                if self.ui_accent != before {
+                    self.save_client_id();
+                }
+            });
+            ui.end_row();
+            ui.label("Taille de l'interface");
+            let zoom = ui.add(egui::Slider::new(&mut self.ui_zoom, 0.8..=1.5).step_by(0.05));
+            if zoom.drag_stopped() || (zoom.changed() && !zoom.dragged()) {
+                self.save_client_id();
+            }
+            ui.end_row();
+            ui.label("Barre latérale");
+            ui.horizontal(|ui| {
+                let before = self.sidebar_right;
+                ui.radio_value(&mut self.sidebar_right, false, "Gauche");
+                ui.radio_value(&mut self.sidebar_right, true, "Droite");
+                if self.sidebar_right != before {
+                    self.save_client_id();
+                }
+            });
+            ui.end_row();
+            ui.label("Image de fond");
+            ui.horizontal(|ui| {
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.bg_custom)
+                        .hint_text("/chemin/vers/image.png")
+                        .desired_width(260.0),
+                );
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (ui.button("Appliquer").clicked() || enter) && !self.bg_custom.trim().is_empty() {
+                    self.bg_custom = self.bg_custom.trim().to_string();
+                    self.background = 9;
+                    self.bg_index = None;
+                    self.save_client_id();
+                }
+            });
+            ui.end_row();
+        });
+        ui.weak("Tu peux aussi glisser une image (PNG, JPG, WebP) dans la fenêtre.");
+
+        ui.add_space(18.0);
         ui.strong(t(self.lang, "section_language"));
         egui::ComboBox::from_id_salt("lang")
             .selected_text(self.lang.name())
@@ -1765,7 +2015,7 @@ impl App {
         ui.strong(t(self.lang, "section_bg"));
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("background")
-                .selected_text(BG_NAMES[self.background])
+                .selected_text(if self.background == 9 { "Image personnalisée" } else { BG_NAMES[self.background] })
                 .show_ui(ui, |ui| {
                     for (i, name) in BG_NAMES.iter().enumerate() {
                         if ui.selectable_value(&mut self.background, i, *name).changed() {
@@ -1927,7 +2177,9 @@ impl App {
 
         section_label(ui, t(lang, "home_resume"));
         ui.add_space(4.0);
-        let instances = self.instances.clone();
+        // Les instances lancées récemment d'abord
+        let mut instances = self.instances.clone();
+        instances.sort_by(|a, b| b.last_played.cmp(&a.last_played).then_with(|| a.name.cmp(&b.name)));
         ui.horizontal_wrapped(|ui| {
             for inst in instances.iter().take(9) {
                 let is_running = running.contains_key(&inst.name);
@@ -1937,7 +2189,7 @@ impl App {
                     egui::Layout::top_down(egui::Align::LEFT),
                     |ui| egui::Frame::none()
                     .fill(card_fill)
-                    .stroke(egui::Stroke::new(1.0_f32, if is_running { ACCENT } else { card_stroke }))
+                    .stroke(egui::Stroke::new(1.0_f32, if is_running { accent() } else { card_stroke }))
                     .rounding(egui::Rounding::same(14.0))
                     .inner_margin(egui::Margin::same(14.0))
                     .show(ui, |ui| {
@@ -2020,6 +2272,33 @@ impl App {
                     actions.push(Action::Cli(vec!["login".into()]));
                 }
             }
+        }
+
+        ui.add_space(14.0);
+        ui.strong("Comptes enregistrés");
+        if self.accounts_list.is_empty() {
+            ui.weak("Aucun compte enregistré.");
+        }
+        for name in self.accounts_list.clone() {
+            let active = self.account.as_deref() == Some(name.as_str());
+            ui.horizontal(|ui| {
+                if active {
+                    ui.colored_label(tone(ui, true), format!("● {name}  (actif)"));
+                } else {
+                    ui.label(format!("○ {name}"));
+                }
+                if !active && ui.add_enabled(!busy, egui::Button::new("Utiliser")).clicked() {
+                    actions.push(Action::Cli(vec!["accounts".into(), "use".into(), name.clone()]));
+                }
+                if ui.add_enabled(!busy, egui::Button::new("Supprimer")).clicked() {
+                    actions.push(Action::Cli(vec!["accounts".into(), "remove".into(), name.clone()]));
+                }
+            });
+        }
+        ui.add_space(6.0);
+        if ui.add_enabled(!busy && !self.login_active, egui::Button::new("Ajouter un compte")).clicked() {
+            *save_id = true;
+            actions.push(Action::Cli(vec!["login".into()]));
         }
 
         if self.login_active {
@@ -2428,6 +2707,7 @@ fn read_instances(data: &Path) -> Vec<InstanceInfo> {
                         version: v["minecraft_version"].as_str().unwrap_or("?").to_string(),
                         loader: v["loader"].as_str().filter(|s| !s.is_empty()).unwrap_or("vanilla").to_string(),
                         loader_version: v["loader_version"].as_str().unwrap_or("").to_string(),
+                        last_played: v["last_played"].as_u64().unwrap_or(0),
                     })
                 })
                 .collect()
@@ -2460,12 +2740,29 @@ fn read_dark(data: &Path) -> bool {
         .unwrap_or(true)
 }
 
+/// Valeur d'une clé de config.json.
+fn read_cfg_value(data: &Path, key: &str) -> Option<serde_json::Value> {
+    let raw = std::fs::read(data.join("config.json")).ok()?;
+    serde_json::from_slice::<serde_json::Value>(&raw).ok()?.get(key).cloned()
+}
+
+/// Couleur d'accent enregistrée au format #rrggbb.
+fn read_accent(data: &Path) -> Option<Color32> {
+    let hex = read_cfg_value(data, "accent")?.as_str()?.trim_start_matches('#').to_string();
+    if hex.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(&hex, 16).ok()?;
+    Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
+}
+
 fn read_background(data: &Path) -> Option<usize> {
     std::fs::read(data.join("config.json"))
         .ok()
         .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
         .and_then(|v| v["background"].as_u64().map(|n| n as usize))
-        .filter(|n| *n < BG_NAMES.len())
+        // Les fonds intégrés (0 à 8) et l'image personnalisée (9)
+        .filter(|n| *n < BG_NAMES.len() || *n == 9)
 }
 
 fn read_client_id(data: &Path) -> Option<String> {
@@ -2557,6 +2854,27 @@ fn open_url(url: &str) {
     let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
     #[cfg(not(target_os = "windows"))]
     let _ = Command::new("xdg-open").arg(url).spawn();
+}
+
+/// Serveurs lus depuis servers/*/server.json : (nom, type, version).
+fn read_servers(data: &Path) -> Vec<(String, String, String)> {
+    let mut out: Vec<(String, String, String)> = std::fs::read_dir(data.join("servers"))
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| std::fs::read(e.path().join("server.json")).ok())
+                .filter_map(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+                .map(|v| {
+                    (
+                        v["name"].as_str().unwrap_or_default().to_string(),
+                        v["kind"].as_str().unwrap_or_default().to_string(),
+                        v["mc"].as_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    out
 }
 
 /// Jars OptiFine présents dans le dossier Téléchargements, les plus récents d'abord.
@@ -2741,9 +3059,23 @@ fn run_job(cli: PathBuf, args: Vec<String>, log: Log, busy: Arc<AtomicBool>) {
 
 /// Lancement du jeu. Le CLI est placé dans son propre groupe de processus : l'arrêt
 /// envoie le signal au groupe, donc aussi à Java.
-fn run_launch(cli: PathBuf, args: Vec<String>, name: String, log: Log, running: Running) {
+/// Ajoute une ligne au journal de l'instance (fichier logs/latest.log).
+fn append_instance_log(file: &Path, line: &str) {
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+fn run_launch(cli: PathBuf, args: Vec<String>, name: String, log: Log, running: Running, file: PathBuf) {
     thread::spawn(move || {
-        push(&log, format!("$ crismilauncher {}", args.join(" ")));
+        let say = |msg: String| {
+            append_instance_log(&file, &msg);
+            push(&log, msg);
+        };
+        say(format!("$ crismilauncher {}", args.join(" ")));
         let mut cmd = Command::new(&cli);
         cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
         // Sous Unix, le CLI a son propre groupe : l'arrêt atteint aussi Java
@@ -2752,31 +3084,36 @@ fn run_launch(cli: PathBuf, args: Vec<String>, name: String, log: Log, running: 
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
-        let spawned = cmd.spawn();
-        match spawned {
+        match cmd.spawn() {
             Ok(mut child) => {
                 running.lock().unwrap().insert(name.clone(), child.id());
                 let out = child.stdout.take().expect("stdout piped");
                 let err = child.stderr.take().expect("stderr piped");
                 let (l1, l2) = (log.clone(), log.clone());
-                let h1 = thread::spawn(move || read_lines(out, l1));
-                let h2 = thread::spawn(move || read_lines(err, l2));
+                let (f1, f2) = (file.clone(), file.clone());
+                let h1 = thread::spawn(move || read_lines_to(out, l1, f1));
+                let h2 = thread::spawn(move || read_lines_to(err, l2, f2));
                 let status = child.wait();
                 let _ = h1.join();
                 let _ = h2.join();
                 running.lock().unwrap().remove(&name);
-                push(
-                    &log,
-                    match status {
-                        Ok(s) if s.success() => "✓ partie terminée".to_string(),
-                        Ok(s) => format!("■ partie arrêtée ({s})"),
-                        Err(e) => format!("✗ {e}"),
-                    },
-                );
+                say(match status {
+                    Ok(s) if s.success() => "✓ partie terminée".to_string(),
+                    Ok(s) => format!("■ partie arrêtée ({s})"),
+                    Err(e) => format!("✗ {e}"),
+                });
             }
-            Err(e) => push(&log, format!("✗ impossible de lancer le CLI : {e}")),
+            Err(e) => say(format!("✗ impossible de lancer le CLI : {e}")),
         }
     });
+}
+
+/// Lit la sortie d'un processus : chaque ligne va au journal global et au journal de l'instance.
+fn read_lines_to<R: Read>(reader: R, log: Log, file: PathBuf) {
+    for line in BufReader::new(reader).lines().map_while(Result::ok) {
+        append_instance_log(&file, &line);
+        push(&log, line);
+    }
 }
 
 /// Arrête une instance : signal TERM envoyé au groupe de processus (CLI + Java).
@@ -2947,13 +3284,13 @@ fn list_item(
         fill = lerp_color(fill, base_fill.gamma_multiply(1.25), hov);
     }
     if sel > 0.0 {
-        fill = lerp_color(fill, ACCENT.gamma_multiply(if dark { 0.30 } else { 0.22 }), sel);
+        fill = lerp_color(fill, accent().gamma_multiply(if dark { 0.30 } else { 0.22 }), sel);
     }
     ui.painter().rect(
         rect.shrink(1.0),
         12.0,
         fill,
-        egui::Stroke::new(1.0_f32, if selected { ACCENT } else { ui.visuals().widgets.noninteractive.bg_stroke.color }),
+        egui::Stroke::new(1.0_f32, if selected { accent() } else { ui.visuals().widgets.noninteractive.bg_stroke.color }),
     );
     let loader_c = loader_color(loader);
     let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 30.0, rect.center().y), egui::vec2(34.0, 34.0));
@@ -3482,7 +3819,7 @@ fn nav_item(ui: &mut egui::Ui, kind: Ico, text: &str, selected: bool) -> egui::R
         ui.painter().rect_filled(
             rect.shrink2(egui::vec2(0.0, 1.0)),
             10.0,
-            Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), bg_alpha),
+            Color32::from_rgba_unmultiplied(accent().r(), accent().g(), accent().b(), bg_alpha),
         );
     }
     if sel > 0.01 {
@@ -3490,9 +3827,9 @@ fn nav_item(ui: &mut egui::Ui, kind: Ico, text: &str, selected: bool) -> egui::R
             egui::pos2(rect.left() + 2.0, rect.center().y),
             egui::vec2(3.0, 18.0 * sel),
         );
-        ui.painter().rect_filled(bar, 2.0, ACCENT);
+        ui.painter().rect_filled(bar, 2.0, accent());
     }
-    let icon_col = if sel > 0.5 { ACCENT } else { ui.visuals().weak_text_color() };
+    let icon_col = if sel > 0.5 { accent() } else { ui.visuals().weak_text_color() };
     draw_icon(ui.painter(), kind, egui::pos2(rect.left() + 20.0, rect.center().y), 10.0, icon_col);
     let text_col = if sel > 0.5 { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
     ui.painter().text(
@@ -3536,7 +3873,7 @@ fn chip(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
 fn primary_button(ui: &mut egui::Ui, text: &str, size: egui::Vec2, enabled: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let hov = if enabled { ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12) } else { 0.0 };
-    let base = if enabled { ACCENT } else { ACCENT.gamma_multiply(0.35) };
+    let base = if enabled { accent() } else { accent().gamma_multiply(0.35) };
     let fill = base.gamma_multiply(1.0 + 0.12 * hov);
     ui.painter().rect_filled(rect, 10.0, fill);
     ui.painter().text(

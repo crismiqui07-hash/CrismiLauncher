@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 #[derive(Serialize, Deserialize)]
 pub struct InstanceMeta {
     pub name: String,
+    /// Dernier lancement (secondes depuis l'époque Unix), 0 = jamais lancée
+    #[serde(default)]
+    pub last_played: u64,
     pub minecraft_version: String,
     pub main_class: String,
     pub asset_index: String,

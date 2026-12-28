@@ -8,6 +8,7 @@ mod mods_index;
 mod modpack;
 mod modrinth;
 mod packs;
+mod servers;
 mod instance;
 mod launch;
 mod mojang;
@@ -92,6 +93,16 @@ enum Cmd {
     Login,
     /// Supprime le compte Microsoft enregistré
     Logout,
+    /// Serveurs Minecraft locaux (Vanilla, Paper, Fabric)
+    Server {
+        #[command(subcommand)]
+        cmd: ServerCmd,
+    },
+    /// Gestion de plusieurs comptes Microsoft (liste, activation, suppression)
+    Accounts {
+        #[command(subcommand)]
+        cmd: AccountsCmd,
+    },
     /// Lance une instance
     Launch {
         /// Nom de l'instance
@@ -237,6 +248,44 @@ enum PacksCmd {
 }
 
 #[derive(Subcommand)]
+enum ServerCmd {
+    /// Crée un serveur : jar officiel ou Paper ou Fabric, pour une version de Minecraft
+    Create {
+        name: String,
+        /// vanilla, paper ou fabric
+        kind: String,
+        /// Version de Minecraft, par ex. 1.21.1
+        mc: String,
+        /// Accepte l'EULA de Minecraft (obligatoire pour démarrer le serveur)
+        #[arg(long)]
+        accept_eula: bool,
+    },
+    /// Liste les serveurs
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Démarre un serveur au premier plan (Ctrl+C pour l'arrêter)
+    Start {
+        name: String,
+        #[arg(long, default_value = "2G")]
+        memory: String,
+    },
+    /// Supprime un serveur et ses mondes
+    Remove { name: String },
+}
+
+#[derive(Subcommand)]
+enum AccountsCmd {
+    /// Liste les comptes enregistrés (* = compte actif)
+    List,
+    /// Rend un compte enregistré actif
+    Use { name: String },
+    /// Supprime un compte enregistré
+    Remove { name: String },
+}
+
+#[derive(Subcommand)]
 enum OptifineCmd {
     /// Installe un jar OptiFine (téléchargé depuis optifine.net) dans les mods d'une instance Forge
     Import {
@@ -365,7 +414,94 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Mods { cmd } => mods_cmd(&data, cmd).await,
+        Cmd::Accounts { cmd } => {
+            let active = auth::load_account(&account_path)?.map(|a| a.name);
+            let dir = data.join("accounts");
+            match cmd {
+                AccountsCmd::List => {
+                    let mut names: Vec<String> = std::fs::read_dir(&dir)
+                        .map(|rd| {
+                            rd.filter_map(|e| e.ok())
+                                .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".json").map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    names.sort();
+                    if names.is_empty() {
+                        println!("Aucun compte enregistré.");
+                    }
+                    for n in names {
+                        let mark = if active.as_deref() == Some(n.as_str()) { "*" } else { " " };
+                        println!("{mark} {n}");
+                    }
+                }
+                AccountsCmd::Use { name } => {
+                    let Some(acc) = auth::load_account(&store_path(&data, &name))? else {
+                        bail!("compte « {name} » introuvable");
+                    };
+                    auth::save_account(&account_path, &acc)?;
+                    println!("✓ compte actif : {}", acc.name);
+                }
+                AccountsCmd::Remove { name } => {
+                    let _ = std::fs::remove_file(store_path(&data, &name));
+                    if active.as_deref() == Some(name.as_str()) {
+                        auth::delete_account(&account_path)?;
+                    }
+                    println!("✓ {name} supprimé");
+                }
+            }
+            Ok(())
+        }
         Cmd::Packs { cmd } => packs_cmd(&data, cmd).await,
+        Cmd::Server { cmd } => match cmd {
+            ServerCmd::Create { name, kind, mc, accept_eula } => {
+                let http = auth::http_client()?;
+                let meta = servers::create(&http, &data, &name, &kind, &mc, accept_eula).await?;
+                println!("✓ serveur « {} » ({} {}) créé dans {}", meta.name, meta.kind, meta.mc, servers::server_dir(&data, &name).display());
+                if !accept_eula {
+                    println!("  Avant de démarrer : accepte l'EULA de Minecraft (aka.ms/MinecraftEULA)");
+                    println!("  en relançant avec --accept-eula, ou en passant eula=true dans eula.txt.");
+                }
+                Ok(())
+            }
+            ServerCmd::List { json } => {
+                let list = servers::list(&data);
+                if json {
+                    println!("{}", serde_json::to_string(&list)?);
+                } else if list.is_empty() {
+                    println!("Aucun serveur.");
+                } else {
+                    for m in list {
+                        println!("{}  {} {}", m.name, m.kind, m.mc);
+                    }
+                }
+                Ok(())
+            }
+            ServerCmd::Start { name, memory } => {
+                let dir = servers::server_dir(&data, &name);
+                let meta = servers::list(&data).into_iter().find(|m| m.name == name)
+                    .with_context(|| format!("serveur « {name} » introuvable"))?;
+                let java = std::env::var("CRISMILAUNCHER_JAVA").unwrap_or_else(|_| "java".to_string());
+                println!("→ démarrage de « {name} » ({} {}) avec {java}", meta.kind, meta.mc);
+                let status = std::process::Command::new(&java)
+                    .arg(format!("-Xmx{memory}"))
+                    .arg("-jar")
+                    .arg(&meta.jar)
+                    .arg("nogui")
+                    .current_dir(&dir)
+                    .status()
+                    .with_context(|| format!("impossible de lancer Java ({java})"))?;
+                if !status.success() {
+                    bail!("le serveur s'est arrêté ({status})");
+                }
+                Ok(())
+            }
+            ServerCmd::Remove { name } => {
+                servers::remove(&data, &name)?;
+                println!("✓ serveur « {name} » supprimé");
+                Ok(())
+            }
+        },
         Cmd::Optifine { cmd } => match cmd {
             OptifineCmd::Import { instance, jar } => {
                 let meta = read_meta(&data, &instance)?;
@@ -450,6 +586,7 @@ async fn main() -> Result<()> {
             let cid = client_id(&data)?;
             let account = auth::login(&http, &cid).await?;
             auth::save_account(&account_path, &account)?;
+            auth::save_account(&store_path(&data, &account.name), &account)?;
             println!("✓ Connecté en tant que {}", account.name);
             Ok(())
         }
@@ -466,7 +603,13 @@ async fn main() -> Result<()> {
             let root = data.join("instances").join(&name);
             let raw = std::fs::read(root.join("instance.json"))
                 .with_context(|| format!("instance « {name} » introuvable"))?;
-            let meta: InstanceMeta = serde_json::from_slice(&raw)?;
+            let mut meta: InstanceMeta = serde_json::from_slice(&raw)?;
+            // Mémorise le lancement : l'accueil classe « Reprendre » par dernier lancement
+            meta.last_played = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            std::fs::write(root.join("instance.json"), serde_json::to_vec_pretty(&meta)?)?;
             let pick = |cli: Option<String>, inst: &str, key: &str, default: &str| {
                 cli.or_else(|| non_empty(inst))
                     .or_else(|| global_setting(&data, key))
@@ -594,6 +737,15 @@ fn cf_key(data: &Path) -> Result<String> {
         }
     }
     bail!("clé CurseForge manquante : ajoute-la dans Paramètres (ou la variable CRISMILAUNCHER_CURSEFORGE_KEY)")
+}
+
+/// Fichier d'un compte enregistré (nom réduit aux caractères sûrs pour un nom de fichier).
+fn store_path(data: &Path, name: &str) -> PathBuf {
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    data.join("accounts").join(format!("{safe}.json"))
 }
 
 /// Copie récursive d'un dossier (duplication d'instance).
@@ -829,6 +981,9 @@ async fn resolve_auth(data: &Path, account_path: &Path, user: &str, offline: boo
             let http = auth::http_client()?;
             let cid = client_id(data)?;
             let session = auth::refresh_session(&http, &acc, account_path, &cid).await?;
+            if let Ok(Some(updated)) = auth::load_account(account_path) {
+                let _ = auth::save_account(&store_path(data, &updated.name), &updated);
+            }
             println!("Connecté en tant que {}", session.name);
             Ok(auth::Auth::from_session(session))
         }
@@ -1015,6 +1170,7 @@ async fn install(
     }
 
     inst.write_meta(&InstanceMeta {
+        last_played: 0,
         name: name.to_string(),
         minecraft_version: version.to_string(),
         main_class,
