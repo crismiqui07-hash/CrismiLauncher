@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9a8dff"/>
+      <stop offset="1" stop-color="#5b4fd6"/>
+    </linearGradient>
+    <linearGradient id="antenna" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7c7aff"/>
+      <stop offset="1" stop-color="#5ee6eb"/>
+    </linearGradient>
+  </defs>
+  <!-- ombre au sol -->
+  <ellipse cx="128" cy="238" rx="66" ry="9" fill="#000" opacity="0.35"/>
+  <!-- pieds -->
+  <rect x="72" y="200" width="36" height="22" rx="10" fill="#3f35a8"/>
+  <rect x="148" y="200" width="36" height="22" rx="10" fill="#3f35a8"/>
+  <!-- antenne -->
+  <path d="M128 60 Q122 34 138 24" stroke="url(#antenna)" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <circle cx="140" cy="20" r="11" fill="#5ee6eb"/>
+  <circle cx="137" cy="17" r="3.5" fill="#ffffff" opacity="0.85"/>
+  <!-- tête -->
+  <rect x="46" y="56" width="164" height="158" rx="40" fill="url(#body)"/>
+  <rect x="58" y="66" width="140" height="22" rx="11" fill="#ffffff" opacity="0.10"/>
+  <!-- visière -->
+  <rect x="66" y="98" width="124" height="82" rx="26" fill="#14122b"/>
+  <!-- yeux -->
+  <rect x="86" y="116" width="24" height="32" rx="9" fill="#5ee6eb"/>
+  <rect x="146" y="116" width="24" height="32" rx="9" fill="#5ee6eb"/>
+  <circle cx="95" cy="125" r="4" fill="#ffffff"/>
+  <circle cx="155" cy="125" r="4" fill="#ffffff"/>
+  <!-- sourire -->
+  <path d="M110 160 Q128 174 146 160" stroke="#5ee6eb" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <!-- joues lumineuses -->
+  <ellipse cx="80" cy="160" rx="7" ry="4.5" fill="#5ee6eb" opacity="0.35"/>
+  <ellipse cx="176" cy="160" rx="7" ry="4.5" fill="#5ee6eb" opacity="0.35"/>
+</svg>

@@ -205,6 +205,7 @@
   .dl h3 { margin: 0; font-size: 24px; letter-spacing: -.02em; }
   .dl p { margin: 0; color: var(--weak); font-size: 15px; }
   .dl .btn { margin-top: auto; width: 100%; }
+  .dl .meta { font-size: 13px; color: var(--acc2); min-height: 1.2em; font-weight: 600; }
   .note { font-size: 13px; color: var(--weak); }
   .warn {
     padding: 13px 15px; border-radius: 12px; font-size: 14px; color: #ffe2a8;
@@ -436,13 +437,14 @@
     <div class="reveal">
       <div class="eyebrow" data-i18n="dl_eyebrow">Téléchargement</div>
       <h2 data-i18n="dl_title">Prêt à lancer ton premier monde ?</h2>
-      <p class="sub" data-i18n="dl_sub">Toujours la dernière version, publiée sur GitHub. <span id="ver-line"></span></p>
+      <p class="sub"><span data-i18n="dl_sub">Toujours la dernière version, publiée sur GitHub.</span> <span id="ver-line"></span></p>
     </div>
     <div class="dl-grid">
       <div class="dl reveal" id="dl-win">
         <span class="tag" data-i18n="tag_reco" hidden>Recommandé pour ton système</span>
         <h3>Windows</h3>
         <p data-i18n="dl_win_p">Installeur graphique (.exe) pour Windows 10 et 11, 64 bits.</p>
+        <div class="meta" id="meta-win"></div>
         <div class="warn" data-i18n="dl_win_warn">Windows peut afficher un avertissement SmartScreen : l'installeur n'est pas encore signé. Clique sur « Informations complémentaires », puis « Exécuter quand même ».</div>
         <a class="btn" href="https://github.com/crismiqui07-hash/CrismiLauncher/releases/latest/download/CrismiLauncher-Setup-windows-x86_64.exe"><span data-i18n="dl_win_btn">Télécharger pour Windows</span> <span class="arr">↓</span></a>
       </div>
@@ -450,6 +452,7 @@
         <span class="tag" data-i18n="tag_reco" hidden>Recommandé pour ton système</span>
         <h3>Linux</h3>
         <p data-i18n="dl_lin_p">Installeur graphique pour Linux (x86_64). Il installe aussi les bibliothèques nécessaires.</p>
+        <div class="meta" id="meta-lin"></div>
         <div class="cmd"><span class="note" data-i18n="dl_lin_note">Rends-le exécutable avant de le lancer :</span><div class="cmd-row"><code>chmod +x CrismiLauncher-Setup-linux-x86_64</code><button class="copy" type="button" id="copy-cmd" data-i18n="copy_btn">Copier</button></div></div>
         <a class="btn" href="https://github.com/crismiqui07-hash/CrismiLauncher/releases/latest/download/CrismiLauncher-Setup-linux-x86_64"><span data-i18n="dl_lin_btn">Télécharger pour Linux</span> <span class="arr">↓</span></a>
       </div>
@@ -822,6 +825,32 @@
       }, 1600);
     });
   }
+
+  // Suit automatiquement la dernière release publiée par GitHub Actions :
+  // liens de téléchargement, version, date et taille des installeurs.
+  (async () => {
+    try {
+      const r = await fetch("https://api.github.com/repos/" + REPO + "/releases/latest");
+      if (!r.ok) return;
+      const rel = await r.json();
+      const lang = document.documentElement.lang || "fr";
+      const date = new Date(rel.published_at).toLocaleDateString(lang, { day: "numeric", month: "long", year: "numeric" });
+      const targets = [
+        { card: "dl-win", meta: "meta-win", pattern: /windows.*\.exe$/i },
+        { card: "dl-lin", meta: "meta-lin", pattern: /linux/i },
+      ];
+      for (const t of targets) {
+        const asset = (rel.assets || []).find(a => t.pattern.test(a.name) && !/\.(zip|tar\.gz|sha256)$/i.test(a.name));
+        if (!asset) continue;
+        const card = document.getElementById(t.card);
+        card.querySelector("a.btn").href = asset.browser_download_url;
+        const mb = (asset.size / 1048576).toFixed(1);
+        document.getElementById(t.meta).textContent = rel.tag_name + " · " + date + " · " + mb + " Mo";
+      }
+      const line = document.getElementById("ver-line");
+      if (line) line.textContent = rel.tag_name;
+    } catch (e) { /* hors ligne ou limite de l'API : les liens de secours restent actifs */ }
+  })();
 
   // Dernière version publiée
   fetch("https://api.github.com/repos/" + REPO + "/releases/latest")
