@@ -398,6 +398,23 @@ enum View {
     Settings,
 }
 
+/// Version plus récente du lanceur trouvée sur GitHub.
+#[derive(Clone)]
+struct UpdateInfo {
+    tag: String,
+    url: String,
+    name: String,
+}
+
+/// Avancement d'une mise à jour.
+#[derive(Clone)]
+enum UpdateState {
+    Idle,
+    Downloading,
+    Ready(PathBuf),
+    Failed(String),
+}
+
 /// Actions demandées pendant le dessin, exécutées une fois l'interface terminée.
 enum Action {
     /// Commande du CLI, exécutée en tâche (install, mods, logout, login, instances…)
@@ -428,6 +445,12 @@ struct App {
     srv_kind: usize,
     srv_mc: String,
     srv_eula: bool,
+    /// Mise à jour du lanceur : version trouvée, avancement, dernière vérification
+    update_info: Arc<Mutex<Option<UpdateInfo>>>,
+    update_state: Arc<Mutex<UpdateState>>,
+    update_checked_at: f64,
+    /// Chargeurs d'images des descriptions installés une seule fois
+    loaders_ready: bool,
     /// Barre latérale à droite (sinon à gauche)
     sidebar_right: bool,
     /// Filtre de la liste d'instances (barre latérale)
@@ -610,6 +633,10 @@ impl App {
             pack_suggested: String::new(),
             optifine_path: String::new(),
             optifine_found: Vec::new(),
+            update_info: Arc::new(Mutex::new(None)),
+            update_state: Arc::new(Mutex::new(UpdateState::Idle)),
+            update_checked_at: -1.0,
+            loaders_ready: false,
             srv_name: String::new(),
             srv_kind: 0,
             srv_mc: "1.21.1".to_string(),
@@ -850,6 +877,7 @@ impl App {
 
         ui.add_space(18.0);
         section_label(ui, "Mes serveurs");
+        let running_now: HashMap<String, u32> = self.running.lock().unwrap().clone();
         let servers = read_servers(&self.data);
         if servers.is_empty() {
             ui.weak("Aucun serveur pour le moment.");
@@ -867,6 +895,22 @@ impl App {
                             ui.weak(format!("{kind} · Minecraft {mc}"));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let key = format!("srv:{name}");
+                            if running_now.contains_key(&key) {
+                                if ui.small_button("Arrêter").clicked() {
+                                    stop_instance(&self.running, &key, &self.log);
+                                }
+                                ui.colored_label(accent(), "● en marche");
+                            } else if ui.small_button("Démarrer").clicked() {
+                                run_launch(
+                                    self.cli.clone(),
+                                    vec!["server".into(), "start".into(), name.clone()],
+                                    key.clone(),
+                                    self.log.clone(),
+                                    self.running.clone(),
+                                    self.data.join("servers").join(&name).join("logs").join("latest.log"),
+                                );
+                            }
                             if ui.small_button("Supprimer").clicked() {
                                 actions.push(Action::Cli(vec!["server".into(), "remove".into(), name.clone()]));
                             }
@@ -876,10 +920,10 @@ impl App {
                         });
                     });
                 });
+            server_journal(ui, &self.data, &name);
             ui.add_space(6.0);
         }
         ui.add_space(10.0);
-        ui.weak("Pour démarrer un serveur : crismilauncher server start <nom>, depuis un terminal.");
     }
 
     /// Journal d'une instance : sorties du dernier lancement (fichier logs/latest.log).
@@ -1182,6 +1226,11 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
+        // Images des descriptions (badges SVG, galeries) : sans ces chargeurs, elles s'affichent en rouge
+        if !self.loaders_ready {
+            egui_extras::install_image_loaders(ctx);
+            self.loaders_ready = true;
+        }
         // Apparence : couleur d'accent (thème recalculé) et taille de l'interface
         if accent() != self.ui_accent {
             set_accent(self.ui_accent);
@@ -1193,7 +1242,10 @@ impl eframe::App for App {
         for path in dropped {
             let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
             if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
-                self.bg_custom = path.to_string_lossy().into_owned();
+                match import_background(&self.data, &path) {
+                    Ok(dest) => self.bg_custom = dest.to_string_lossy().into_owned(),
+                    Err(e) => push(&self.log, format!("✗ fond d'écran : {e}")),
+                }
                 self.background = 9;
                 self.bg_index = None;
                 self.save_client_id();
@@ -1421,6 +1473,9 @@ impl eframe::App for App {
                         }
                         ui.add_space(10.0);
                         section_label(ui, t(self.lang, "sec_account"));
+                        if nav_item(ui, Ico::Journal, "Journal", self.view == View::Journal).clicked() {
+                            self.view = View::Journal;
+                        }
                         if nav_item(ui, Ico::User, t(self.lang, "nav_account"), self.view == View::Account).clicked() {
                             self.view = View::Account;
                         }
@@ -1709,6 +1764,59 @@ impl eframe::App for App {
                 self.mp_exhausted.clone(),
             );
         }
+        // Mise à jour du lanceur : vérification au démarrage puis toutes les 6 heures
+        if self.update_checked_at < 0.0 || now - self.update_checked_at > 6.0 * 3600.0 {
+            self.update_checked_at = now;
+            check_for_update(self.update_info.clone());
+        }
+        let update = self.update_info.lock().unwrap().clone();
+        if let Some(info) = update {
+            let state = self.update_state.lock().unwrap().clone();
+            egui::Area::new(egui::Id::new("update-banner"))
+                .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(18.0, -18.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    egui::Frame::none()
+                        .fill(Color32::from_rgb(26, 30, 42))
+                        .stroke(egui::Stroke::new(1.0_f32, accent()))
+                        .rounding(egui::Rounding::same(12.0))
+                        .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| match state {
+                                UpdateState::Idle => {
+                                    ui.label(format!("Mise à jour {} disponible", info.tag));
+                                    if ui.add(egui::Button::new("Télécharger").fill(accent())).clicked() {
+                                        *self.update_state.lock().unwrap() = UpdateState::Downloading;
+                                        download_update(info.clone(), self.data.clone(), self.update_state.clone());
+                                    }
+                                }
+                                UpdateState::Downloading => {
+                                    ui.spinner();
+                                    ui.label("Téléchargement de la mise à jour…");
+                                }
+                                UpdateState::Ready(path) => {
+                                    ui.label(format!("Mise à jour {} prête", info.tag));
+                                    if ui.add(egui::Button::new("Installer et redémarrer").fill(accent())).clicked() {
+                                        match std::process::Command::new(&path).spawn() {
+                                            Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                                            Err(e) => {
+                                                *self.update_state.lock().unwrap() =
+                                                    UpdateState::Failed(format!("lancement impossible : {e}"));
+                                            }
+                                        }
+                                    }
+                                }
+                                UpdateState::Failed(msg) => {
+                                    ui.colored_label(RED, format!("Mise à jour : {msg}"));
+                                    if ui.small_button("Réessayer").clicked() {
+                                        *self.update_state.lock().unwrap() = UpdateState::Idle;
+                                    }
+                                }
+                            });
+                        });
+                });
+        }
+
         // Notifications : glissement et fondu, disparition après 4,5 s
         self.toasts.retain(|(_, _, t0)| now - *t0 < 4.5);
         for (i, (text, ok, t0)) in self.toasts.iter().enumerate() {
@@ -1978,6 +2086,10 @@ impl App {
                 let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (ui.button("Appliquer").clicked() || enter) && !self.bg_custom.trim().is_empty() {
                     self.bg_custom = self.bg_custom.trim().to_string();
+                    match import_background(&self.data, Path::new(&self.bg_custom)) {
+                        Ok(dest) => self.bg_custom = dest.to_string_lossy().into_owned(),
+                        Err(e) => push(&self.log, format!("✗ fond d'écran : {e}")),
+                    }
                     self.background = 9;
                     self.bg_index = None;
                     self.save_client_id();
@@ -1986,6 +2098,25 @@ impl App {
             ui.end_row();
         });
         ui.weak("Tu peux aussi glisser une image (PNG, JPG, WebP) dans la fenêtre.");
+        ui.add_space(8.0);
+        ui.strong("Mes fonds d'écran");
+        let library = list_backgrounds(&self.data);
+        if library.is_empty() {
+            ui.weak("Aucun fond ajouté : glisse une image dans la fenêtre pour l'ajouter à ta bibliothèque.");
+        }
+        ui.horizontal_wrapped(|ui| {
+            for path in &library {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let full = path.to_string_lossy().into_owned();
+                let selected = self.background == 9 && self.bg_custom == full;
+                if ui.selectable_label(selected, name).clicked() {
+                    self.bg_custom = full;
+                    self.background = 9;
+                    self.bg_index = None;
+                    self.save_client_id();
+                }
+            }
+        });
 
         ui.add_space(18.0);
         ui.strong(t(self.lang, "section_language"));
@@ -2848,12 +2979,177 @@ fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(ctx.load_texture("logo", color, egui::TextureOptions::LINEAR))
 }
 
+/// Compare deux versions « 0.2.0 » et « v0.10.1 » : true si `tag` est plus récente que `current`.
+fn is_newer(tag: &str, current: &str) -> bool {
+    let parse = |v: &str| -> Vec<u64> {
+        v.trim_start_matches('v').split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect()
+    };
+    let (a, b) = (parse(tag), parse(current));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+/// Le fichier de release correspond-il à l'installeur de ce système ?
+fn installer_matches(name: &str) -> bool {
+    if cfg!(windows) {
+        name.contains("windows") && name.ends_with(".exe")
+    } else {
+        name.contains("linux") && !name.ends_with(".zip")
+    }
+}
+
+/// Interroge la dernière release en arrière-plan. Silencieux en cas d'échec (hors ligne, limite de l'API).
+fn check_for_update(slot: Arc<Mutex<Option<UpdateInfo>>>) {
+    thread::spawn(move || {
+        let api = std::env::var("CRISMILAUNCHER_UPDATE_API").unwrap_or_else(|_| {
+            "https://api.github.com/repos/crismiqui07-hash/CrismiLauncher/releases/latest".to_string()
+        });
+        let Ok(client) = reqwest::blocking::Client::builder()
+            .user_agent("crismilauncher")
+            .timeout(Duration::from_secs(15))
+            .build()
+        else {
+            return;
+        };
+        let Ok(resp) = client.get(&api).send() else { return };
+        let Ok(json) = resp.json::<serde_json::Value>() else { return };
+        let Some(tag) = json["tag_name"].as_str() else { return };
+        if !is_newer(tag, env!("CARGO_PKG_VERSION")) {
+            *slot.lock().unwrap() = None;
+            return;
+        }
+        let Some(asset) = json["assets"]
+            .as_array()
+            .and_then(|a| a.iter().find(|x| installer_matches(x["name"].as_str().unwrap_or(""))))
+        else {
+            return;
+        };
+        let (Some(name), Some(url)) = (asset["name"].as_str(), asset["browser_download_url"].as_str()) else {
+            return;
+        };
+        *slot.lock().unwrap() = Some(UpdateInfo { tag: tag.to_string(), url: url.to_string(), name: name.to_string() });
+    });
+}
+
+/// Télécharge l'installeur de la nouvelle version dans data/updates/.
+fn download_update(info: UpdateInfo, data: PathBuf, state: Arc<Mutex<UpdateState>>) {
+    thread::spawn(move || {
+        let result: Result<PathBuf, String> = (|| {
+            let client = reqwest::blocking::Client::builder()
+                .user_agent("crismilauncher")
+                .timeout(Duration::from_secs(900))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let bytes = client
+                .get(&info.url)
+                .send()
+                .and_then(|r| r.error_for_status())
+                .and_then(|r| r.bytes())
+                .map_err(|e| format!("téléchargement impossible : {e}"))?;
+            let dir = data.join("updates");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let path = dir.join(&info.name);
+            std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+            }
+            Ok(path)
+        })();
+        *state.lock().unwrap() = match result {
+            Ok(path) => UpdateState::Ready(path),
+            Err(e) => UpdateState::Failed(e),
+        };
+    });
+}
+
 /// Ouvre une adresse dans le navigateur par défaut.
 fn open_url(url: &str) {
     #[cfg(target_os = "windows")]
     let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
     #[cfg(not(target_os = "windows"))]
     let _ = Command::new("xdg-open").arg(url).spawn();
+}
+
+/// Horodatage (secondes Unix, UTC) lisible : « 29/12/2026 14:05 ».
+fn fmt_time(ts: &str) -> String {
+    let secs: i64 = ts.parse().unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Conversion jour → date civile (algorithme de Howard Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{:02}/{:02}/{} {:02}:{:02}", d, m, y, rem / 3600, (rem % 3600) / 60)
+}
+
+/// Journal d'un serveur : sorties de son dernier démarrage.
+fn server_journal(ui: &mut egui::Ui, data: &Path, name: &str) {
+    egui::CollapsingHeader::new("Journal du serveur")
+        .id_salt(format!("srv-journal-{name}"))
+        .show(ui, |ui| {
+            let text = std::fs::read_to_string(data.join("servers").join(name).join("logs").join("latest.log")).unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            if lines.is_empty() {
+                ui.weak("Aucune sortie. Démarre le serveur pour voir ses messages ici.");
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt(format!("srv-log-{name}"))
+                .max_height(220.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for line in lines.iter().rev().take(400).collect::<Vec<_>>().into_iter().rev() {
+                        ui.label(RichText::new(*line).monospace().color(log_color(ui, line)));
+                    }
+                });
+        });
+}
+
+/// Fonds d'écran de la bibliothèque (data/backgrounds/).
+fn list_backgrounds(data: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(data.join("backgrounds"))
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension()
+                        .map(|x| matches!(x.to_string_lossy().to_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"))
+                        .unwrap_or(false)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// Copie une image dans la bibliothèque des fonds et renvoie le chemin de la copie.
+fn import_background(data: &Path, src: &Path) -> Result<PathBuf, String> {
+    let ext = src.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+        return Err("format non pris en charge (PNG, JPG ou WebP)".to_string());
+    }
+    let name = src.file_name().ok_or("nom de fichier invalide")?;
+    let dir = data.join("backgrounds");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(name);
+    if dest != src {
+        std::fs::copy(src, &dest).map_err(|e| format!("copie impossible : {e}"))?;
+    }
+    Ok(dest)
 }
 
 /// Serveurs lus depuis servers/*/server.json : (nom, type, version).
@@ -3903,6 +4199,30 @@ impl App {
             }
         });
         ui.separator();
+        ui.strong("Téléchargements (mods, modpacks, packs)");
+        let dl = std::fs::read_to_string(self.data.join("downloads.log")).unwrap_or_default();
+        let dl_lines: Vec<&str> = dl.lines().collect();
+        if dl_lines.is_empty() {
+            ui.weak("Aucun téléchargement pour le moment.");
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("dl-journal")
+            .max_height(200.0)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                for line in dl_lines.iter().rev().take(300).collect::<Vec<_>>().into_iter().rev() {
+                    let cols: Vec<&str> = line.splitn(5, '\t').collect();
+                    if cols.len() == 5 {
+                        let ok = cols[1] == "OK";
+                        let color = if ok { ui.visuals().text_color() } else { RED };
+                        let mark = if ok { "✓" } else { "✗" };
+                        let text = format!("{}  {}  {}  {} — {}", fmt_time(cols[0]), mark, cols[2], cols[3], cols[4]);
+                        ui.label(RichText::new(text).monospace().color(color));
+                    }
+                }
+            });
+        ui.separator();
+        ui.strong("Activité du launcher");
         let lines: Vec<String> = self.log.lock().unwrap().clone();
         egui::ScrollArea::vertical()
             .stick_to_bottom(true)

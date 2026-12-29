@@ -695,7 +695,13 @@ async fn modpack_cmd(data: &Path, cache: &Cache, cmd: ModpackCmd) -> Result<()> 
             }
         }
         ModpackCmd::Install { project, name, jobs } => {
-            let (bytes, index) = modpack::latest_mrpack(&http, &project).await?;
+            let (bytes, index) = match modpack::latest_mrpack(&http, &project).await {
+                Ok(v) => v,
+                Err(e) => {
+                    log_download(data, "modpack", &name, &format!("{project} : {e}"), false);
+                    return Err(e);
+                }
+            };
             let (loader, loader_version) = modpack::loader_of(&index)?;
             let mc = index["dependencies"]["minecraft"]
                 .as_str()
@@ -703,7 +709,14 @@ async fn modpack_cmd(data: &Path, cache: &Cache, cmd: ModpackCmd) -> Result<()> 
                 .to_string();
             install(data, cache, &mc, &name, jobs, loader, Some(&loader_version)).await?;
             let mc_dir = data.join("instances").join(&name).join(".minecraft");
-            let count = modpack::apply(&http, &mc_dir, &index, &bytes).await?;
+            let count = match modpack::apply(&http, &mc_dir, &index, &bytes).await {
+                Ok(c) => c,
+                Err(e) => {
+                    log_download(data, "modpack", &name, &format!("{project} : {e}"), false);
+                    return Err(e);
+                }
+            };
+            log_download(data, "modpack", &name, &format!("{project} ({count} fichiers)"), true);
             println!("✓ modpack installé dans « {name} » ({count} fichiers)");
         }
     }
@@ -737,6 +750,22 @@ fn cf_key(data: &Path) -> Result<String> {
         }
     }
     bail!("clé CurseForge manquante : ajoute-la dans Paramètres (ou la variable CRISMILAUNCHER_CURSEFORGE_KEY)")
+}
+
+/// Journal des téléchargements (mods, modpacks, packs) : data/downloads.log
+/// Une ligne par opération : date (Unix), résultat, type, cible, détail.
+fn log_download(data: &Path, kind: &str, target: &str, what: &str, ok: bool) {
+    use std::io::Write;
+    let _ = std::fs::create_dir_all(data);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let status = if ok { "OK" } else { "ERREUR" };
+    let what = what.replace(['\n', '\t'], " ");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data.join("downloads.log")) {
+        let _ = writeln!(f, "{ts}\t{status}\t{kind}\t{target}\t{what}");
+    }
 }
 
 /// Fichier d'un compte enregistré (nom réduit aux caractères sûrs pour un nom de fichier).
@@ -784,8 +813,16 @@ async fn packs_cmd(data: &Path, cmd: PacksCmd) -> Result<()> {
         PacksCmd::Add { instance, kind, project } => {
             let meta = read_meta(data, &instance)?;
             let dir = packs::pack_dir(&minecraft_dir(data, &meta.name), &kind);
-            let file = packs::install(&http, &dir, &kind, &project, &meta.minecraft_version).await?;
-            println!("✓ {file} installé dans « {instance} »");
+            match packs::install(&http, &dir, &kind, &project, &meta.minecraft_version).await {
+                Ok(file) => {
+                    log_download(data, &kind, &instance, &file, true);
+                    println!("✓ {file} installé dans « {instance} »");
+                }
+                Err(e) => {
+                    log_download(data, &kind, &instance, &format!("{project} : {e}"), false);
+                    return Err(e);
+                }
+            }
         }
         PacksCmd::List { instance, kind, json } => {
             let meta = read_meta(data, &instance)?;
@@ -881,10 +918,25 @@ async fn mods_cmd(data: &Path, cmd: ModsCmd) -> Result<()> {
             let (cf, mr): (Vec<String>, Vec<String>) = projects.into_iter().partition(|p| p.starts_with("cf:"));
             let mut done = Vec::new();
             if !mr.is_empty() {
-                done.extend(modrinth::install_many(&http, &mr, &meta.minecraft_version, &meta.loader, &dir).await?);
+                match modrinth::install_many(&http, &mr, &meta.minecraft_version, &meta.loader, &dir).await {
+                    Ok(v) => done.extend(v),
+                    Err(e) => {
+                        log_download(data, "mod", &instance, &format!("Modrinth {} : {e}", mr.join(", ")), false);
+                        return Err(e);
+                    }
+                }
             }
             if !cf.is_empty() {
-                done.extend(curseforge::install(&http, &cf_key(data)?, &meta.minecraft_version, &meta.loader, &cf, &dir).await?);
+                match curseforge::install(&http, &cf_key(data)?, &meta.minecraft_version, &meta.loader, &cf, &dir).await {
+                    Ok(v) => done.extend(v),
+                    Err(e) => {
+                        log_download(data, "mod", &instance, &format!("CurseForge {} : {e}", cf.join(", ")), false);
+                        return Err(e);
+                    }
+                }
+            }
+            for f in &done {
+                log_download(data, "mod", &instance, f, true);
             }
             if done.is_empty() {
                 println!("Déjà installé");
