@@ -442,6 +442,8 @@ struct App {
     optifine_found: Vec<PathBuf>,
     /// Création de serveur : nom, type (0 vanilla, 1 paper, 2 fabric), version, EULA
     srv_name: String,
+    /// Recherche dans les mods installés de l'instance
+    installed_filter: String,
     srv_kind: usize,
     srv_mc: String,
     srv_eula: bool,
@@ -638,6 +640,7 @@ impl App {
             update_checked_at: -1.0,
             loaders_ready: false,
             srv_name: String::new(),
+            installed_filter: String::new(),
             srv_kind: 0,
             srv_mc: "1.21.1".to_string(),
             srv_eula: false,
@@ -2192,7 +2195,10 @@ impl App {
         ui.weak("Clé d'API gratuite à demander sur console.curseforge.com.");
         ui.horizontal(|ui| {
             ui.label("Clé :");
-            ui.add(egui::TextEdit::singleline(&mut self.cf_key).password(true).desired_width(340.0));
+            ui.add_enabled(cfg!(feature = "dev-tools"), egui::TextEdit::singleline(&mut self.cf_key).password(true).desired_width(340.0));
+            if !cfg!(feature = "dev-tools") {
+                ui.weak("Clé gérée par le projet : modifiable seulement dans la version DEV.");
+            }
             if icon_button(ui, Ico::Check, t(self.lang, "btn_save"), egui::Vec2::ZERO, true).clicked() {
                 *save_id = true;
             }
@@ -2687,11 +2693,33 @@ impl App {
             ui.weak("Aucun mod dans cette instance. Parcours la liste pour en ajouter.");
             return;
         }
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.installed_filter)
+                    .hint_text("Rechercher un mod installé…")
+                    .desired_width(300.0),
+            );
+            if ui.add_enabled(!busy, egui::Button::new("Mettre à jour les mods")).clicked() {
+                actions.push(Action::Cli(vec!["mods".into(), "update".into(), inst.name.clone()]));
+            }
+        });
+        ui.add_space(6.0);
+        let q = self.installed_filter.trim().to_lowercase();
+        let shown: Vec<String> = self
+            .installed_mods
+            .iter()
+            .filter(|f| q.is_empty() || f.to_lowercase().contains(&q))
+            .cloned()
+            .collect();
+        if shown.is_empty() {
+            ui.weak("Aucun mod ne correspond à la recherche.");
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt("installed")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for file in self.installed_mods.clone() {
+                for file in shown {
                     let enabled = !file.ends_with(".disabled");
                     ui.horizontal(|ui| {
                         let mut on = enabled;

@@ -183,3 +183,55 @@ mod tests {
         assert_eq!(t(Lang::Fr, "cle_inconnue"), "?");
     }
 }
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::OnceLock;
+
+static CURRENT: AtomicU8 = AtomicU8::new(0);
+
+/// Définit la langue utilisée par `tr` et `trf` (appelé à chaque image de l'interface).
+pub fn set_lang(lang: Lang) {
+    CURRENT.store(lang as u8, Ordering::Relaxed);
+}
+
+fn current() -> Lang {
+    match CURRENT.load(Ordering::Relaxed) {
+        1 => Lang::En,
+        2 => Lang::Es,
+        3 => Lang::De,
+        4 => Lang::Pt,
+        _ => Lang::Fr,
+    }
+}
+
+/// Table indexée par clé (construite une seule fois).
+fn index() -> &'static HashMap<&'static str, [&'static str; 5]> {
+    static INDEX: OnceLock<HashMap<&'static str, [&'static str; 5]>> = OnceLock::new();
+    INDEX.get_or_init(|| TABLE.iter().map(|(k, v)| (*k, *v)).collect())
+}
+
+/// Texte d'une clé dans la langue courante.
+pub fn tr(key: &str) -> &'static str {
+    match index().get(key) {
+        Some(v) => v[current() as usize],
+        None => "?",
+    }
+}
+
+/// Texte avec arguments : chaque « {} » est remplacé, dans l'ordre, par un argument.
+pub fn trf(key: &str, args: &[&dyn std::fmt::Display]) -> String {
+    let mut out = String::new();
+    let mut rest = tr(key);
+    let mut i = 0;
+    while let Some(pos) = rest.find("{}") {
+        out.push_str(&rest[..pos]);
+        if let Some(a) = args.get(i) {
+            out.push_str(&a.to_string());
+        }
+        i += 1;
+        rest = &rest[pos + 2..];
+    }
+    out.push_str(rest);
+    out
+}

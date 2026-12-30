@@ -211,3 +211,10 @@ pub async fn install_many(
     }
     Ok(installed)
 }
+
+/// Nom du fichier principal de la dernière version compatible d'un projet Modrinth.
+pub async fn latest_filename(http: &reqwest::Client, project: &str, mc: &str, loader: &str) -> Result<Option<String>> {
+    Ok(best_version(http, project, mc, loader)
+        .await?
+        .and_then(|v| v.files.iter().find(|f| f.primary).or(v.files.first()).map(|f| f.filename.clone())))
+}

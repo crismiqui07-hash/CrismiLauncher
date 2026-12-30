@@ -296,6 +296,8 @@ enum OptifineCmd {
 
 #[derive(Subcommand)]
 enum ModsCmd {
+    /// Met à jour les mods d'une instance vers la dernière version compatible
+    Update { instance: String },
     /// Recherche des mods compatibles avec l'instance
     Search {
         instance: String,
@@ -961,6 +963,48 @@ async fn mods_cmd(data: &Path, cmd: ModsCmd) -> Result<()> {
                 None => modrinth::project(&http, &project).await?.body,
             };
             println!("{}", serde_json::json!({ "body": body }));
+        }
+        ModsCmd::Update { instance } => {
+            let meta = read_meta(data, &instance)?;
+            let dir = mods_dir(data, &instance);
+            let index = mods_index::load(&dir);
+            let mut updated = 0usize;
+            for (file, project) in index.iter() {
+                if file.ends_with(".disabled") || !dir.join(file).exists() {
+                    continue;
+                }
+                if project.starts_with("cf:") {
+                    println!("· {file} : mise à jour CurseForge pas encore prise en charge");
+                    continue;
+                }
+                let newest = match modrinth::latest_filename(&http, project, &meta.minecraft_version, &meta.loader).await {
+                    Ok(Some(n)) => n,
+                    Ok(None) => continue,
+                    Err(e) => {
+                        println!("✗ {file} : {e}");
+                        continue;
+                    }
+                };
+                if newest == *file {
+                    continue;
+                }
+                println!("↑ {file} → {newest}");
+                match modrinth::install_many(&http, &[project.clone()], &meta.minecraft_version, &meta.loader, &dir).await {
+                    Ok(done) => {
+                        std::fs::remove_file(dir.join(file))?;
+                        mods_index::forget(&dir, file)?;
+                        for d in &done {
+                            log_download(data, "mod", &instance, d, true);
+                        }
+                        updated += 1;
+                    }
+                    Err(e) => {
+                        log_download(data, "mod", &instance, &format!("mise à jour {file} : {e}"), false);
+                        println!("✗ {file} : {e}");
+                    }
+                }
+            }
+            println!("✓ {updated} mod(s) mis à jour dans « {instance} »");
         }
         ModsCmd::Remove { instance, file } => {
             if file.contains('/') || file.contains("..") {
