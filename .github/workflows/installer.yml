@@ -17,6 +17,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      CRISMILAUNCHER_CF_KEY: ${{ secrets.CRISMILAUNCHER_CF_KEY }}
     steps:
       - uses: actions/checkout@v4
       - name: Installer Rust
@@ -64,6 +66,8 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
+    env:
+      CRISMILAUNCHER_CF_KEY: ${{ secrets.CRISMILAUNCHER_CF_KEY }}
     steps:
       - uses: actions/checkout@v4
       - name: Installer Rust

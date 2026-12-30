@@ -429,6 +429,13 @@ struct App {
     data: PathBuf,
     /// Onglet Packs : 0 = resource packs, 1 = shader packs
     pack_kind: usize,
+    /// Source des packs : 0 Modrinth, 1 CurseForge
+    pack_source: usize,
+    /// Source des modpacks : 0 Modrinth, 1 CurseForge
+    mp_source: usize,
+    /// Dernière source (et type) effectivement chargés : déclenche le rechargement
+    pack_loaded: String,
+    mp_loaded_src: usize,
     pack_query: String,
     pack_results: Shared<SearchResult>,
     pack_busy: Arc<AtomicBool>,
@@ -627,6 +634,10 @@ impl App {
             installed_ids: HashSet::new(),
             tab: Tab::Play,
             pack_kind: 0,
+            pack_source: 0,
+            mp_source: 0,
+            pack_loaded: String::new(),
+            mp_loaded_src: 0,
             pack_query: String::new(),
             pack_results: Arc::new(Mutex::new(None)),
             pack_busy: Arc::new(AtomicBool::new(false)),
@@ -972,6 +983,9 @@ impl App {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.pack_kind, 0, "Resource packs");
             ui.selectable_value(&mut self.pack_kind, 1, "Shader packs");
+            ui.add_space(16.0);
+            ui.selectable_value(&mut self.pack_source, 0, "Modrinth");
+            ui.selectable_value(&mut self.pack_source, 1, "CurseForge");
         });
         let kind = if self.pack_kind == 1 { "shader" } else { "resourcepack" };
         let mc = inst.version.clone();
@@ -981,7 +995,7 @@ impl App {
         ui.horizontal(|ui| {
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.pack_query)
-                    .hint_text("Rechercher sur Modrinth…")
+                    .hint_text(if self.pack_source == 1 { "Rechercher sur CurseForge…" } else { "Rechercher sur Modrinth…" })
                     .desired_width(ui.available_width() - 130.0),
             );
             let submit = ui.add(egui::Button::new("Rechercher").min_size(egui::vec2(120.0, 28.0))).clicked();
@@ -991,6 +1005,7 @@ impl App {
                     kind,
                     self.pack_query.trim().to_string(),
                     mc.clone(),
+                    self.pack_source == 1,
                     self.pack_results.clone(),
                     self.pack_busy.clone(),
                 );
@@ -1005,7 +1020,22 @@ impl App {
         }
 
         // Suggestions : sans recherche, on affiche les packs les plus téléchargés pour cette version
-        let suggest_key = format!("{kind}|{mc}");
+        let src_key = format!("{kind}|{mc}|{}", self.pack_source);
+        if self.pack_loaded != src_key {
+            self.pack_loaded = src_key.clone();
+            *self.pack_results.lock().unwrap() = None;
+            self.pack_suggested = src_key.clone();
+            search_packs(
+                self.cli.clone(),
+                kind,
+                self.pack_query.trim().to_string(),
+                mc.clone(),
+                self.pack_source == 1,
+                self.pack_results.clone(),
+                self.pack_busy.clone(),
+            );
+        }
+        let suggest_key = format!("{kind}|{mc}|{}", self.pack_source);
         if self.pack_suggested != suggest_key && self.pack_query.trim().is_empty() {
             self.pack_suggested = suggest_key;
             search_packs(
@@ -1013,6 +1043,7 @@ impl App {
                 kind,
                 String::new(),
                 mc.clone(),
+                self.pack_source == 1,
                 self.pack_results.clone(),
                 self.pack_busy.clone(),
             );
@@ -1760,6 +1791,7 @@ impl eframe::App for App {
             search_modpacks(
                 self.cli.clone(),
                 self.mp_query.trim().to_string(),
+                self.mp_source == 1,
                 self.mp_offset,
                 !mp_search,
                 self.mp_results.clone(),
@@ -2915,6 +2947,9 @@ fn read_global(data: &Path, key: &str) -> Option<String> {
 }
 
 fn read_cf_key(data: &Path) -> Option<String> {
+    if let Some(k) = option_env!("CRISMILAUNCHER_CF_KEY").map(str::trim).filter(|k| !k.is_empty()) {
+        return Some(k.to_string());
+    }
     std::fs::read(data.join("config.json"))
         .ok()
         .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
@@ -2994,12 +3029,14 @@ fn fetch_versions(cli: PathBuf, store: Shared<Vec<String>>, all: bool) {
 
 /// Recherche de mods via le CLI (JSON). `append` ajoute la page suivante à la liste.
 /// Recherche de resource packs ou shader packs (en arrière-plan).
-fn search_packs(cli: PathBuf, kind: &'static str, query: String, mc: String, store: Shared<SearchResult>, busy: Arc<AtomicBool>) {
+fn search_packs(cli: PathBuf, kind: &'static str, query: String, mc: String, cf: bool, store: Shared<SearchResult>, busy: Arc<AtomicBool>) {
     busy.store(true, Ordering::SeqCst);
     thread::spawn(move || {
-        let out = Command::new(&cli)
-            .args(["packs", "search", kind, query.as_str(), "--mc", mc.as_str(), "--json"])
-            .output();
+        let mut args = vec!["packs".to_string(), "search".into(), kind.into(), query.clone(), "--mc".into(), mc.clone(), "--json".into()];
+        if cf {
+            args.extend(["--source".to_string(), "curseforge".to_string()]);
+        }
+        let out = Command::new(&cli).args(&args).output();
         let result = match out {
             Ok(o) if o.status.success() => {
                 serde_json::from_slice::<Vec<ModHit>>(&o.stdout).map_err(|e| format!("réponse illisible : {e}"))
@@ -3753,8 +3790,37 @@ impl App {
         search: &mut bool,
         more: &mut bool,
     ) {
+        if self.mp_loaded_src != self.mp_source {
+            self.mp_loaded_src = self.mp_source;
+            self.mp_offset = 0;
+            self.mp_exhausted.store(false, Ordering::SeqCst);
+            *self.mp_results.lock().unwrap() = None;
+            self.mp_busy.store(true, Ordering::SeqCst);
+            search_modpacks(
+                self.cli.clone(),
+                self.mp_query.trim().to_string(),
+                self.mp_source == 1,
+                0,
+                false,
+                self.mp_results.clone(),
+                self.mp_busy.clone(),
+                self.mp_exhausted.clone(),
+            );
+        }
         ui.heading(t(self.lang, "nav_modpacks"));
-        icon_label(ui, Ico::Info, "Ensembles de mods prêts à jouer, depuis Modrinth. Chaque modpack crée sa propre instance.");
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.mp_source, 0, "Modrinth");
+            ui.selectable_value(&mut self.mp_source, 1, "CurseForge");
+        });
+        icon_label(
+            ui,
+            Ico::Info,
+            if self.mp_source == 1 {
+                "Modpacks CurseForge prêts à jouer. Chaque modpack crée sa propre instance."
+            } else {
+                "Ensembles de mods prêts à jouer, depuis Modrinth. Chaque modpack crée sa propre instance."
+            },
+        );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let edit = ui.add(
@@ -3921,6 +3987,7 @@ impl App {
 fn search_modpacks(
     cli: PathBuf,
     query: String,
+    cf: bool,
     offset: u32,
     append: bool,
     store: Shared<SearchResult>,
@@ -3928,9 +3995,11 @@ fn search_modpacks(
     exhausted: Arc<AtomicBool>,
 ) {
     thread::spawn(move || {
-        let out = Command::new(&cli)
-            .args(["modpack", "search", query.as_str(), "--json", "--offset", &offset.to_string()])
-            .output();
+        let mut args = vec!["modpack".to_string(), "search".into(), query.clone(), "--json".into(), "--offset".into(), offset.to_string()];
+        if cf {
+            args.extend(["--source".to_string(), "curseforge".to_string()]);
+        }
+        let out = Command::new(&cli).args(&args).output();
         let result = match out {
             Ok(o) if o.status.success() => {
                 serde_json::from_slice::<Vec<ModHit>>(&o.stdout).map_err(|e| format!("réponse illisible : {e}"))

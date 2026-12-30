@@ -146,6 +146,9 @@ fn migrate_data_dir() {
 enum ModpackCmd {
     /// Recherche de modpacks
     Search {
+        /// modrinth ou curseforge
+        #[arg(long, default_value = "modrinth")]
+        source: String,
         #[arg(default_value = "")]
         query: String,
         #[arg(long, default_value_t = 0)]
@@ -214,6 +217,9 @@ enum InstCmd {
 enum PacksCmd {
     /// Recherche de resource packs ou de shader packs (Modrinth)
     Search {
+        /// modrinth ou curseforge
+        #[arg(long, default_value = "modrinth")]
+        source: String,
         /// resourcepack ou shader
         kind: String,
         #[arg(default_value = "")]
@@ -675,8 +681,12 @@ fn read_meta(data: &Path, name: &str) -> Result<InstanceMeta> {
 async fn modpack_cmd(data: &Path, cache: &Cache, cmd: ModpackCmd) -> Result<()> {
     let http = auth::http_client()?;
     match cmd {
-        ModpackCmd::Search { query, offset, json } => {
-            let hits = modpack::search(&http, &query, offset).await?;
+        ModpackCmd::Search { source, query, offset, json } => {
+            let hits = if source == "curseforge" {
+                curseforge::search_class(&http, &cf_key(data)?, curseforge::CLASS_MODPACKS, &query, "", offset).await?
+            } else {
+                modpack::search(&http, &query, offset).await?
+            };
             if json {
                 println!("{}", serde_json::to_string(&hits)?);
             } else {
@@ -693,6 +703,31 @@ async fn modpack_cmd(data: &Path, cache: &Cache, cmd: ModpackCmd) -> Result<()> 
                 println!("{}", info.body);
                 for m in &info.mods {
                     println!("- {}", m.title);
+                }
+            }
+        }
+        ModpackCmd::Install { project, name, jobs } if project.starts_with("cf:") => {
+            let id = project.trim_start_matches("cf:").to_string();
+            let key = cf_key(data)?;
+            let (zip, manifest) = match curseforge::latest_modpack(&http, &key, &id).await {
+                Ok(v) => v,
+                Err(e) => {
+                    log_download(data, "modpack", &name, &format!("CurseForge {id} : {e}"), false);
+                    return Err(e);
+                }
+            };
+            let (loader, loader_version) = curseforge::cf_loader(&manifest)?;
+            let mc = manifest["minecraft"]["version"].as_str().context("modpack sans version de Minecraft")?.to_string();
+            install(data, cache, &mc, &name, jobs, loader, Some(&loader_version)).await?;
+            let mc_dir = data.join("instances").join(&name).join(".minecraft");
+            match curseforge::apply_modpack(&http, &key, &mc_dir, &manifest, &zip).await {
+                Ok(count) => {
+                    log_download(data, "modpack", &name, &format!("CurseForge {id} ({count} fichiers)"), true);
+                    println!("✓ modpack CurseForge installé dans « {name} » ({count} fichiers)");
+                }
+                Err(e) => {
+                    log_download(data, "modpack", &name, &format!("CurseForge {id} : {e}"), false);
+                    return Err(e);
                 }
             }
         }
@@ -743,6 +778,10 @@ fn cf_key(data: &Path) -> Result<String> {
         if !v.trim().is_empty() {
             return Ok(v.trim().to_string());
         }
+    }
+    // Clé fournie au moment de la compilation (secret CRISMILAUNCHER_CF_KEY du projet)
+    if let Some(k) = option_env!("CRISMILAUNCHER_CF_KEY").map(str::trim).filter(|k| !k.is_empty()) {
+        return Ok(k.to_string());
     }
     if let Ok(raw) = std::fs::read(data.join("config.json")) {
         if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) {
@@ -802,8 +841,14 @@ fn minecraft_dir(data: &Path, name: &str) -> PathBuf {
 async fn packs_cmd(data: &Path, cmd: PacksCmd) -> Result<()> {
     let http = auth::http_client()?;
     match cmd {
-        PacksCmd::Search { kind, query, mc, offset, json } => {
-            let hits = packs::search(&http, &kind, &query, &mc, offset).await?;
+        PacksCmd::Search { source, kind, query, mc, offset, json } => {
+            let hits = if source == "curseforge" {
+                packs::check_kind(&kind)?;
+                let class = if kind == "shader" { curseforge::CLASS_SHADERS } else { curseforge::CLASS_RESOURCEPACKS };
+                curseforge::search_class(&http, &cf_key(data)?, class, &query, &mc, offset).await?
+            } else {
+                packs::search(&http, &kind, &query, &mc, offset).await?
+            };
             if json {
                 println!("{}", serde_json::to_string(&hits)?);
             } else {
@@ -815,7 +860,14 @@ async fn packs_cmd(data: &Path, cmd: PacksCmd) -> Result<()> {
         PacksCmd::Add { instance, kind, project } => {
             let meta = read_meta(data, &instance)?;
             let dir = packs::pack_dir(&minecraft_dir(data, &meta.name), &kind);
-            match packs::install(&http, &dir, &kind, &project, &meta.minecraft_version).await {
+            let installed = match project.strip_prefix("cf:") {
+                Some(id) => {
+                    let key = cf_key(data)?;
+                    curseforge::install_pack(&http, &key, id, &meta.minecraft_version, &dir).await
+                }
+                None => packs::install(&http, &dir, &kind, &project, &meta.minecraft_version).await,
+            };
+            match installed {
                 Ok(file) => {
                     log_download(data, &kind, &instance, &file, true);
                     println!("✓ {file} installé dans « {instance} »");
