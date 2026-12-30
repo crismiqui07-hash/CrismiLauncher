@@ -46,6 +46,11 @@ impl Lang {
     }
 }
 
+/// Texte avec un argument : remplace le premier « {} ».
+pub fn tf(lang: Lang, key: &str, arg: &str) -> String {
+    t(lang, key).replacen("{}", arg, 1)
+}
+
 /// Texte d'une clé dans la langue demandée (ordre : fr, en, es, de, pt).
 pub fn t(lang: Lang, key: &str) -> &'static str {
     TABLE
@@ -56,6 +61,50 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
 }
 
 const TABLE: &[(&str, [&str; 5])] = &[
+    ("nav_servers", ["Serveurs", "Servers", "Servidores", "Server", "Servidores"]),
+    ("srv_vanilla", ["Vanilla (officiel)", "Vanilla (official)", "Vanilla (oficial)", "Vanilla (offiziell)", "Vanilla (oficial)"]),
+    ("srv_title", ["Serveurs", "Servers", "Servidores", "Server", "Servidores"]),
+    ("srv_sub", ["Serveurs locaux pour jouer entre amis. Chaque serveur a son propre dossier.", "Local servers to play with friends. Each server has its own folder.", "Servidores locales para jugar con amigos. Cada servidor tiene su propia carpeta.", "Lokale Server zum Spielen mit Freunden. Jeder Server hat seinen eigenen Ordner.", "Servidores locais para jogar com amigos. Cada servidor tem sua própria pasta."]),
+    ("srv_create", ["Créer un serveur", "Create a server", "Crear un servidor", "Server erstellen", "Criar um servidor"]),
+    ("lbl_name", ["Nom", "Name", "Nombre", "Name", "Nome"]),
+    ("lbl_type", ["Type", "Type", "Tipo", "Typ", "Tipo"]),
+    ("lbl_version", ["Version", "Version", "Versión", "Version", "Versão"]),
+    ("srv_eula", ["J'accepte l'EULA de Minecraft (aka.ms/MinecraftEULA)", "I accept the Minecraft EULA (aka.ms/MinecraftEULA)", "Acepto el EULA de Minecraft (aka.ms/MinecraftEULA)", "Ich akzeptiere die Minecraft-EULA (aka.ms/MinecraftEULA)", "Aceito o EULA do Minecraft (aka.ms/MinecraftEULA)"]),
+    ("srv_create_btn", ["Créer le serveur", "Create server", "Crear servidor", "Server erstellen", "Criar servidor"]),
+    ("srv_note", ["Le jar est téléchargé depuis les sites officiels (Mojang, PaperMC, Fabric).", "The jar is downloaded from official sites (Mojang, PaperMC, Fabric).", "El jar se descarga de los sitios oficiales (Mojang, PaperMC, Fabric).", "Die JAR-Datei wird von den offiziellen Seiten geladen (Mojang, PaperMC, Fabric).", "O jar é baixado dos sites oficiais (Mojang, PaperMC, Fabric)."]),
+    ("srv_mine", ["Mes serveurs", "My servers", "Mis servidores", "Meine Server", "Meus servidores"]),
+    ("srv_none", ["Aucun serveur pour le moment.", "No servers yet.", "Todavía no hay servidores.", "Noch keine Server.", "Nenhum servidor ainda."]),
+    ("srv_running", ["en marche", "running", "en marcha", "läuft", "em execução"]),
+    ("srv_start", ["Démarrer", "Start", "Iniciar", "Starten", "Iniciar"]),
+    ("open_folder", ["Ouvrir le dossier", "Open folder", "Abrir carpeta", "Ordner öffnen", "Abrir pasta"]),
+    ("srv_journal", ["Journal du serveur", "Server log", "Registro del servidor", "Serverprotokoll", "Registro do servidor"]),
+    ("srv_log_empty", ["Aucune sortie. Démarre le serveur pour voir ses messages ici.", "No output yet. Start the server to see its messages here.", "Sin salida todavía. Inicia el servidor para ver sus mensajes aquí.", "Noch keine Ausgabe. Starte den Server, um die Meldungen hier zu sehen.", "Nenhuma saída ainda. Inicie o servidor para ver as mensagens aqui."]),
+    ("dl_title", ["Téléchargements (mods, modpacks, packs)", "Downloads (mods, modpacks, packs)", "Descargas (mods, modpacks, packs)", "Downloads (Mods, Modpacks, Packs)", "Downloads (mods, modpacks, packs)"]),
+    ("dl_none", ["Aucun téléchargement pour le moment.", "No downloads yet.", "Todavía no hay descargas.", "Noch keine Downloads.", "Nenhum download ainda."]),
+    ("activity", ["Activité du launcher", "Launcher activity", "Actividad del launcher", "Launcher-Aktivität", "Atividade do launcher"]),
+    ("inst_log", ["Journal de l'instance", "Instance log", "Registro de la instancia", "Instanz-Protokoll", "Registro da instância"]),
+    ("inst_log_empty", ["Aucun journal pour cette instance. Lance-la pour voir ses sorties ici.", "No log for this instance. Launch it to see its output here.", "Sin registro para esta instancia. Iníciala para ver su salida aquí.", "Kein Protokoll für diese Instanz. Starte sie, um die Ausgabe hier zu sehen.", "Nenhum registro para esta instância. Inicie-a para ver a saída aqui."]),
+    ("btn_copy", ["Copier", "Copy", "Copiar", "Kopieren", "Copiar"]),
+    ("btn_empty", ["Vider", "Empty", "Vaciar", "Leeren", "Esvaziar"]),
+    ("upd_available", ["Mise à jour {} disponible", "Update {} available", "Actualización {} disponible", "Update {} verfügbar", "Atualização {} disponível"]),
+    ("btn_download", ["Télécharger", "Download", "Descargar", "Herunterladen", "Baixar"]),
+    ("upd_downloading", ["Téléchargement de la mise à jour…", "Downloading the update…", "Descargando la actualización…", "Update wird heruntergeladen…", "Baixando a atualização…"]),
+    ("upd_ready", ["Mise à jour {} prête", "Update {} ready", "Actualización {} lista", "Update {} bereit", "Atualização {} pronta"]),
+    ("upd_install", ["Installer et redémarrer", "Install and restart", "Instalar y reiniciar", "Installieren und neu starten", "Instalar e reiniciar"]),
+    ("upd_section", ["Mise à jour", "Update", "Actualización", "Update", "Atualização"]),
+    ("upd_ready_text", ["La version {} est téléchargée et prête.", "Version {} is downloaded and ready.", "La versión {} está descargada y lista.", "Version {} ist heruntergeladen und bereit.", "A versão {} foi baixada e está pronta."]),
+    ("custom_title", ["Personnalisation", "Customization", "Personalización", "Anpassung", "Personalização"]),
+    ("lbl_accent", ["Couleur d'accent", "Accent colour", "Color de acento", "Akzentfarbe", "Cor de destaque"]),
+    ("btn_reset", ["Réinitialiser", "Reset", "Restablecer", "Zurücksetzen", "Redefinir"]),
+    ("lbl_zoom", ["Taille de l'interface", "Interface size", "Tamaño de la interfaz", "Oberflächengröße", "Tamanho da interface"]),
+    ("lbl_sidebar", ["Barre latérale", "Sidebar", "Barra lateral", "Seitenleiste", "Barra lateral"]),
+    ("side_left", ["Gauche", "Left", "Izquierda", "Links", "Esquerda"]),
+    ("side_right", ["Droite", "Right", "Derecha", "Rechts", "Direita"]),
+    ("lbl_bg", ["Image de fond", "Background image", "Imagen de fondo", "Hintergrundbild", "Imagem de fundo"]),
+    ("btn_apply", ["Appliquer", "Apply", "Aplicar", "Anwenden", "Aplicar"]),
+    ("bg_drop_hint", ["Tu peux aussi glisser une image (PNG, JPG, WebP) dans la fenêtre.", "You can also drag an image (PNG, JPG, WebP) into the window.", "También puedes arrastrar una imagen (PNG, JPG, WebP) a la ventana.", "Du kannst auch ein Bild (PNG, JPG, WebP) ins Fenster ziehen.", "Você também pode arrastar uma imagem (PNG, JPG, WebP) para a janela."]),
+    ("bg_library", ["Mes fonds d'écran", "My backgrounds", "Mis fondos de pantalla", "Meine Hintergründe", "Meus fundos"]),
+    ("bg_empty", ["Aucun fond ajouté : glisse une image dans la fenêtre pour l'ajouter à ta bibliothèque.", "No background yet: drag an image into the window to add it to your library.", "Ningún fondo todavía: arrastra una imagen a la ventana para añadirla a tu biblioteca.", "Noch kein Hintergrund: Ziehe ein Bild ins Fenster, um es zu deiner Bibliothek hinzuzufügen.", "Nenhum fundo ainda: arraste uma imagem para a janela para adicioná-la à sua biblioteca."]),
     ("nav_new", ["Nouvelle instance", "New instance", "Nueva instancia", "Neue Instanz", "Nova instância"]),
     ("nav_home", ["Accueil", "Home", "Inicio", "Start", "Início"]),
     ("home_resume", ["Reprendre", "Continue", "Continuar", "Weiter", "Continuar"]),

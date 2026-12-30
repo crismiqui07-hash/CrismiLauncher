@@ -4,7 +4,7 @@ use eframe::egui::{self, Color32, Pos2, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 #[path = "../i18n.rs"]
 mod i18n;
-use i18n::{t, Lang};
+use i18n::{t, tf, Lang};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -826,8 +826,8 @@ impl App {
     fn servers_view(&mut self, ui: &mut egui::Ui, busy: bool, actions: &mut Vec<Action>) {
         let card_fill = if ui.visuals().dark_mode { Color32::from_rgb(26, 30, 42) } else { Color32::WHITE };
         let card_stroke = ui.visuals().widgets.noninteractive.bg_stroke.color;
-        ui.heading("Serveurs");
-        ui.weak("Serveurs locaux pour jouer entre amis. Chaque serveur a son propre dossier.");
+        ui.heading(t(self.lang, "srv_title"));
+        ui.weak(t(self.lang, "srv_sub"));
         ui.add_space(12.0);
 
         egui::Frame::none()
@@ -836,13 +836,13 @@ impl App {
             .rounding(egui::Rounding::same(14.0))
             .inner_margin(egui::Margin::same(16.0))
             .show(ui, |ui| {
-                ui.strong("Créer un serveur");
+                ui.strong(t(self.lang, "srv_create"));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.label("Nom");
+                    ui.label(t(self.lang, "lbl_name"));
                     ui.add(egui::TextEdit::singleline(&mut self.srv_name).desired_width(170.0));
-                    ui.label("Type");
-                    let labels = ["Vanilla (officiel)", "Paper", "Fabric"];
+                    ui.label(t(self.lang, "lbl_type"));
+                    let labels = [t(self.lang, "srv_vanilla"), "Paper", "Fabric"];
                     egui::ComboBox::from_id_salt("srv_kind")
                         .selected_text(labels[self.srv_kind])
                         .width(160.0)
@@ -851,15 +851,15 @@ impl App {
                                 ui.selectable_value(&mut self.srv_kind, i, *l);
                             }
                         });
-                    ui.label("Version");
+                    ui.label(t(self.lang, "lbl_version"));
                     ui.add(egui::TextEdit::singleline(&mut self.srv_mc).desired_width(90.0));
                 });
                 ui.add_space(6.0);
-                ui.checkbox(&mut self.srv_eula, "J'accepte l'EULA de Minecraft (aka.ms/MinecraftEULA)");
+                ui.checkbox(&mut self.srv_eula, t(self.lang, "srv_eula"));
                 ui.add_space(6.0);
                 let kind = ["vanilla", "paper", "fabric"][self.srv_kind];
                 let ready = !busy && !self.srv_name.trim().is_empty() && !self.srv_mc.trim().is_empty();
-                if ui.add_enabled(ready, egui::Button::new("Créer le serveur").min_size(egui::vec2(180.0, 32.0))).clicked() {
+                if ui.add_enabled(ready, egui::Button::new(t(self.lang, "srv_create_btn")).min_size(egui::vec2(180.0, 32.0))).clicked() {
                     let mut args = vec![
                         "server".to_string(),
                         "create".to_string(),
@@ -872,15 +872,15 @@ impl App {
                     }
                     actions.push(Action::Cli(args));
                 }
-                ui.weak("Le jar est téléchargé depuis les sites officiels (Mojang, PaperMC, Fabric).");
+                ui.weak(t(self.lang, "srv_note"));
             });
 
         ui.add_space(18.0);
-        section_label(ui, "Mes serveurs");
+        section_label(ui, t(self.lang, "srv_mine"));
         let running_now: HashMap<String, u32> = self.running.lock().unwrap().clone();
         let servers = read_servers(&self.data);
         if servers.is_empty() {
-            ui.weak("Aucun serveur pour le moment.");
+            ui.weak(t(self.lang, "srv_none"));
         }
         for (name, kind, mc) in servers {
             egui::Frame::none()
@@ -897,11 +897,11 @@ impl App {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let key = format!("srv:{name}");
                             if running_now.contains_key(&key) {
-                                if ui.small_button("Arrêter").clicked() {
+                                if ui.small_button(t(self.lang, "btn_stop")).clicked() {
                                     stop_instance(&self.running, &key, &self.log);
                                 }
-                                ui.colored_label(accent(), "● en marche");
-                            } else if ui.small_button("Démarrer").clicked() {
+                                ui.colored_label(accent(), format!("● {}", t(self.lang, "srv_running")));
+                            } else if ui.small_button(t(self.lang, "srv_start")).clicked() {
                                 run_launch(
                                     self.cli.clone(),
                                     vec!["server".into(), "start".into(), name.clone()],
@@ -911,16 +911,16 @@ impl App {
                                     self.data.join("servers").join(&name).join("logs").join("latest.log"),
                                 );
                             }
-                            if ui.small_button("Supprimer").clicked() {
+                            if ui.small_button(t(self.lang, "btn_delete")).clicked() {
                                 actions.push(Action::Cli(vec!["server".into(), "remove".into(), name.clone()]));
                             }
-                            if ui.small_button("Ouvrir le dossier").clicked() {
+                            if ui.small_button(t(self.lang, "open_folder")).clicked() {
                                 open_folder(&self.data.join("servers").join(&name));
                             }
                         });
                     });
                 });
-            server_journal(ui, &self.data, &name);
+            server_journal(ui, self.lang, &self.data, &name);
             ui.add_space(6.0);
         }
         ui.add_space(10.0);
@@ -930,12 +930,12 @@ impl App {
     fn instance_journal(&mut self, ui: &mut egui::Ui, name: &str) {
         let file = self.data.join("instances").join(name).join("logs").join("latest.log");
         ui.horizontal(|ui| {
-            ui.strong("Journal de l'instance");
+            ui.strong(t(self.lang, "inst_log"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Vider").clicked() {
+                if ui.small_button(t(self.lang, "btn_empty")).clicked() {
                     let _ = std::fs::remove_file(&file);
                 }
-                if ui.small_button("Copier").clicked() {
+                if ui.small_button(t(self.lang, "btn_copy")).clicked() {
                     let text = std::fs::read_to_string(&file).unwrap_or_default();
                     ui.ctx().copy_text(text);
                 }
@@ -945,7 +945,7 @@ impl App {
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
         if lines.is_empty() {
-            ui.weak("Aucun journal pour cette instance. Lance-la pour voir ses sorties ici.");
+            ui.weak(t(self.lang, "inst_log_empty"));
             return;
         }
         egui::ScrollArea::vertical()
@@ -1468,12 +1468,12 @@ impl eframe::App for App {
                         if nav_item(ui, Ico::Package, t(self.lang, "nav_modpacks"), self.view == View::Modpacks).clicked() {
                             self.view = View::Modpacks;
                         }
-                        if nav_item(ui, Ico::Cube, "Serveurs", self.view == View::Servers).clicked() {
+                        if nav_item(ui, Ico::Cube, t(self.lang, "nav_servers"), self.view == View::Servers).clicked() {
                             self.view = View::Servers;
                         }
                         ui.add_space(10.0);
                         section_label(ui, t(self.lang, "sec_account"));
-                        if nav_item(ui, Ico::Journal, "Journal", self.view == View::Journal).clicked() {
+                        if nav_item(ui, Ico::Journal, t(self.lang, "nav_journal"), self.view == View::Journal).clicked() {
                             self.view = View::Journal;
                         }
                         if nav_item(ui, Ico::User, t(self.lang, "nav_account"), self.view == View::Account).clicked() {
@@ -1771,7 +1771,20 @@ impl eframe::App for App {
         }
         let update = self.update_info.lock().unwrap().clone();
         if let Some(info) = update {
-            let state = self.update_state.lock().unwrap().clone();
+            let mut state = self.update_state.lock().unwrap().clone();
+            // Installeur déjà téléchargé (session précédente) : rien à afficher, il est prêt
+            let candidate = self.data.join("updates").join(&info.name);
+            if matches!(state, UpdateState::Idle) && candidate.exists() {
+                state = UpdateState::Ready(candidate);
+                *self.update_state.lock().unwrap() = state.clone();
+            }
+            // Échec : message dans le journal, sans pop-up
+            if let UpdateState::Failed(msg) = &state {
+                push(&self.log, format!("✗ mise à jour : {msg}"));
+                *self.update_state.lock().unwrap() = UpdateState::Idle;
+                state = UpdateState::Idle;
+            }
+            if matches!(state, UpdateState::Idle | UpdateState::Downloading) {
             egui::Area::new(egui::Id::new("update-banner"))
                 .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(18.0, -18.0))
                 .order(egui::Order::Foreground)
@@ -1784,19 +1797,19 @@ impl eframe::App for App {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| match state {
                                 UpdateState::Idle => {
-                                    ui.label(format!("Mise à jour {} disponible", info.tag));
-                                    if ui.add(egui::Button::new("Télécharger").fill(accent())).clicked() {
+                                    ui.label(tf(self.lang, "upd_available", &info.tag));
+                                    if ui.add(egui::Button::new(RichText::new(t(self.lang, "btn_download")).color(Color32::from_rgb(11, 13, 20))).fill(accent())).clicked() {
                                         *self.update_state.lock().unwrap() = UpdateState::Downloading;
                                         download_update(info.clone(), self.data.clone(), self.update_state.clone());
                                     }
                                 }
                                 UpdateState::Downloading => {
                                     ui.spinner();
-                                    ui.label("Téléchargement de la mise à jour…");
+                                    ui.label(t(self.lang, "upd_downloading"));
                                 }
                                 UpdateState::Ready(path) => {
-                                    ui.label(format!("Mise à jour {} prête", info.tag));
-                                    if ui.add(egui::Button::new("Installer et redémarrer").fill(accent())).clicked() {
+                                    ui.label(tf(self.lang, "upd_ready", &info.tag));
+                                    if ui.add(egui::Button::new(t(self.lang, "upd_install")).fill(accent())).clicked() {
                                         match std::process::Command::new(&path).spawn() {
                                             Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                                             Err(e) => {
@@ -1815,6 +1828,7 @@ impl eframe::App for App {
                             });
                         });
                 });
+            }
         }
 
         // Notifications : glissement et fondu, disparition après 4,5 s
@@ -2044,15 +2058,31 @@ impl App {
         #[cfg(feature = "dev-tools")]
         ui.checkbox(&mut self.offline, "[dev] Jouer hors ligne (sans compte Microsoft)");
 
+        if let (Some(info), UpdateState::Ready(path)) = (
+            self.update_info.lock().unwrap().clone(),
+            self.update_state.lock().unwrap().clone(),
+        ) {
+            ui.add_space(18.0);
+            ui.strong(t(self.lang, "upd_section"));
+            ui.label(tf(self.lang, "upd_ready_text", &info.tag));
+            let install = egui::Button::new(RichText::new(t(self.lang, "upd_install")).color(Color32::from_rgb(11, 13, 20))).fill(accent());
+            if ui.add(install).clicked() {
+                match std::process::Command::new(&path).spawn() {
+                    Ok(_) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                    Err(e) => push(&self.log, format!("✗ mise à jour : {e}")),
+                }
+            }
+        }
+
         ui.add_space(18.0);
-        ui.strong("Personnalisation");
+        ui.strong(t(self.lang, "custom_title"));
         ui.add_space(4.0);
         egui::Grid::new("custom_settings").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
-            ui.label("Couleur d'accent");
+            ui.label(t(self.lang, "lbl_accent"));
             ui.horizontal(|ui| {
                 let before = self.ui_accent;
                 ui.color_edit_button_srgba(&mut self.ui_accent);
-                if ui.small_button("Réinitialiser").clicked() {
+                if ui.small_button(t(self.lang, "btn_reset")).clicked() {
                     self.ui_accent = Color32::from_rgb(124, 122, 255);
                 }
                 if self.ui_accent != before {
@@ -2060,23 +2090,23 @@ impl App {
                 }
             });
             ui.end_row();
-            ui.label("Taille de l'interface");
+            ui.label(t(self.lang, "lbl_zoom"));
             let zoom = ui.add(egui::Slider::new(&mut self.ui_zoom, 0.8..=1.5).step_by(0.05));
             if zoom.drag_stopped() || (zoom.changed() && !zoom.dragged()) {
                 self.save_client_id();
             }
             ui.end_row();
-            ui.label("Barre latérale");
+            ui.label(t(self.lang, "lbl_sidebar"));
             ui.horizontal(|ui| {
                 let before = self.sidebar_right;
-                ui.radio_value(&mut self.sidebar_right, false, "Gauche");
-                ui.radio_value(&mut self.sidebar_right, true, "Droite");
+                ui.radio_value(&mut self.sidebar_right, false, t(self.lang, "side_left"));
+                ui.radio_value(&mut self.sidebar_right, true, t(self.lang, "side_right"));
                 if self.sidebar_right != before {
                     self.save_client_id();
                 }
             });
             ui.end_row();
-            ui.label("Image de fond");
+            ui.label(t(self.lang, "lbl_bg"));
             ui.horizontal(|ui| {
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut self.bg_custom)
@@ -2097,12 +2127,12 @@ impl App {
             });
             ui.end_row();
         });
-        ui.weak("Tu peux aussi glisser une image (PNG, JPG, WebP) dans la fenêtre.");
+        ui.weak(t(self.lang, "bg_drop_hint"));
         ui.add_space(8.0);
-        ui.strong("Mes fonds d'écran");
+        ui.strong(t(self.lang, "bg_library"));
         let library = list_backgrounds(&self.data);
         if library.is_empty() {
-            ui.weak("Aucun fond ajouté : glisse une image dans la fenêtre pour l'ajouter à ta bibliothèque.");
+            ui.weak(t(self.lang, "bg_empty"));
         }
         ui.horizontal_wrapped(|ui| {
             for path in &library {
@@ -3096,14 +3126,14 @@ fn fmt_time(ts: &str) -> String {
 }
 
 /// Journal d'un serveur : sorties de son dernier démarrage.
-fn server_journal(ui: &mut egui::Ui, data: &Path, name: &str) {
-    egui::CollapsingHeader::new("Journal du serveur")
+fn server_journal(ui: &mut egui::Ui, lang: Lang, data: &Path, name: &str) {
+    egui::CollapsingHeader::new(t(lang, "srv_journal"))
         .id_salt(format!("srv-journal-{name}"))
         .show(ui, |ui| {
             let text = std::fs::read_to_string(data.join("servers").join(name).join("logs").join("latest.log")).unwrap_or_default();
             let lines: Vec<&str> = text.lines().collect();
             if lines.is_empty() {
-                ui.weak("Aucune sortie. Démarre le serveur pour voir ses messages ici.");
+                ui.weak(t(lang, "srv_log_empty"));
                 return;
             }
             egui::ScrollArea::vertical()
@@ -4199,11 +4229,11 @@ impl App {
             }
         });
         ui.separator();
-        ui.strong("Téléchargements (mods, modpacks, packs)");
+        ui.strong(t(self.lang, "dl_title"));
         let dl = std::fs::read_to_string(self.data.join("downloads.log")).unwrap_or_default();
         let dl_lines: Vec<&str> = dl.lines().collect();
         if dl_lines.is_empty() {
-            ui.weak("Aucun téléchargement pour le moment.");
+            ui.weak(t(self.lang, "dl_none"));
         }
         egui::ScrollArea::vertical()
             .id_salt("dl-journal")
@@ -4222,7 +4252,7 @@ impl App {
                 }
             });
         ui.separator();
-        ui.strong("Activité du launcher");
+        ui.strong(t(self.lang, "activity"));
         let lines: Vec<String> = self.log.lock().unwrap().clone();
         egui::ScrollArea::vertical()
             .stick_to_bottom(true)
