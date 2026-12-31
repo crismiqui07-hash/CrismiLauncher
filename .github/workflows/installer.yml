@@ -19,6 +19,7 @@ jobs:
     runs-on: windows-latest
     env:
       CRISMILAUNCHER_CF_KEY: ${{ secrets.CRISMILAUNCHER_CF_KEY }}
+      CRISMILAUNCHER_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Installer Rust
@@ -27,6 +28,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Compiler le lanceur et son interface
         run: cargo build --release --bins
+      - name: Vérifier la clé CurseForge dans le lanceur
+        shell: pwsh
+        run: |
+          if (-not $env:CRISMILAUNCHER_CF_KEY) { Write-Error "Secret CRISMILAUNCHER_CF_KEY absent"; exit 1 }
+          $text = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Resolve-Path "target/release/crismilauncher-gui.exe").Path))
+          if (-not $text.Contains("Clé fournie par le projet")) { Write-Error "clé non intégrée dans le lanceur"; exit 1 }
+          Write-Host "OK : clé CurseForge intégrée"
       - name: Vérifier les dépendances (aucun runtime Visual C++ externe)
         shell: pwsh
         run: |
@@ -68,6 +76,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CRISMILAUNCHER_CF_KEY: ${{ secrets.CRISMILAUNCHER_CF_KEY }}
+      CRISMILAUNCHER_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Installer Rust
@@ -76,6 +85,11 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Compiler le lanceur et son interface
         run: cargo build --release --bins
+      - name: Vérifier la clé CurseForge dans le lanceur
+        run: |
+          test -n "$CRISMILAUNCHER_CF_KEY" || { echo "::error::Secret CRISMILAUNCHER_CF_KEY absent"; exit 1; }
+          grep -q "Clé fournie par le projet" target/release/crismilauncher-gui || { echo "::error::clé non intégrée dans le lanceur"; exit 1; }
+          echo "OK : clé CurseForge intégrée"
       - name: Embarquer le lanceur dans l'installeur
         run: |
           mkdir -p installer/payload/linux

@@ -47,7 +47,7 @@ pub fn launch(root: &Path, meta: &InstanceMeta, java: &str, memory: &str, auth: 
     let vars: HashMap<&str, String> = HashMap::from([
         ("natives_directory", natives_str.clone()),
         ("launcher_name", "CrismiLauncher".to_string()),
-        ("launcher_version", env!("CARGO_PKG_VERSION").to_string()),
+        ("launcher_version", app_version().to_string()),
         ("classpath", classpath),
         ("classpath_separator", sep.to_string()),
         ("library_directory", lib_dir.display().to_string()),
@@ -193,4 +193,12 @@ pub fn find_java8(data: &Path) -> Option<String> {
         .filter(|p| p.exists())
         .map(|p| p.to_string_lossy().into_owned())
         .find(|p| java_major(p) == Some(8))
+}
+
+/// Version du lanceur : celle du tag de release (CRISMILAUNCHER_VERSION, ex. « v0.2.7 »), sinon Cargo.toml.
+pub fn app_version() -> &'static str {
+    match option_env!("CRISMILAUNCHER_VERSION").map(|v| v.trim().trim_start_matches('v')) {
+        Some(v) if !v.is_empty() => v,
+        _ => env!("CARGO_PKG_VERSION"),
+    }
 }

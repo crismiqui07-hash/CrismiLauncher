@@ -3164,7 +3164,7 @@ fn check_for_update(slot: Arc<Mutex<Option<UpdateInfo>>>) {
         let Ok(resp) = client.get(&api).send() else { return };
         let Ok(json) = resp.json::<serde_json::Value>() else { return };
         let Some(tag) = json["tag_name"].as_str() else { return };
-        if !is_newer(tag, env!("CARGO_PKG_VERSION")) {
+        if !is_newer(tag, app_version()) {
             *slot.lock().unwrap() = None;
             return;
         }
@@ -4409,5 +4409,13 @@ impl App {
                     ui.label(RichText::new(line).monospace().color(log_color(ui, line)));
                 }
             });
+    }
+}
+
+/// Version du lanceur : celle du tag de release (CRISMILAUNCHER_VERSION, ex. « v0.2.7 »), sinon Cargo.toml.
+pub fn app_version() -> &'static str {
+    match option_env!("CRISMILAUNCHER_VERSION").map(|v| v.trim().trim_start_matches('v')) {
+        Some(v) if !v.is_empty() => v,
+        _ => env!("CARGO_PKG_VERSION"),
     }
 }

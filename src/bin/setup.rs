@@ -26,7 +26,10 @@ const FONT_REG: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
 const FONT_MED: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.ttf");
 const FONT_SEMI: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = match option_env!("CRISMILAUNCHER_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
 const ACCENT: Color32 = Color32::from_rgb(124, 122, 255);
 const RED: Color32 = Color32::from_rgb(230, 100, 100);
 const GREEN: Color32 = Color32::from_rgb(110, 200, 130);
