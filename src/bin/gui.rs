@@ -458,6 +458,10 @@ struct App {
     update_info: Arc<Mutex<Option<UpdateInfo>>>,
     update_state: Arc<Mutex<UpdateState>>,
     update_checked_at: f64,
+    /// Dernière version signalée par pop-up (une seule pop-up par version)
+    update_notified: String,
+    /// Pop-up de mise à jour ouverte
+    update_popup: Arc<AtomicBool>,
     /// Chargeurs d'images des descriptions installés une seule fois
     loaders_ready: bool,
     /// Barre latérale à droite (sinon à gauche)
@@ -510,6 +514,8 @@ struct App {
     accounts_list: Vec<String>,
     source: usize,
     cf_key: String,
+    /// Affiche la clé fournie par le projet dans les Paramètres
+    show_cf_key: bool,
     lang: Lang,
     create_open: bool,
     /// Loaders compatibles (et leurs versions) pour la version de Minecraft choisie dans la modale.
@@ -605,6 +611,7 @@ impl App {
             mp_info_requested: HashSet::new(),
             mp_loaded: false,
             cf_key: read_cf_key(&data).unwrap_or_default(),
+            show_cf_key: false,
             lang: read_lang(&data),
             create_open: false,
             cr_opts: Arc::new(Mutex::new(None)),
@@ -649,6 +656,8 @@ impl App {
             update_info: Arc::new(Mutex::new(None)),
             update_state: Arc::new(Mutex::new(UpdateState::Idle)),
             update_checked_at: -1.0,
+            update_notified: read_cfg_value(dirs.data_dir(), "update_notified").and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
+            update_popup: Arc::new(AtomicBool::new(false)),
             loaders_ready: false,
             srv_name: String::new(),
             installed_filter: String::new(),
@@ -814,6 +823,7 @@ impl App {
             "zoom": self.ui_zoom,
             "bg_custom": self.bg_custom,
             "sidebar_side": if self.sidebar_right { "right" } else { "left" },
+            "update_notified": self.update_notified,
         })
         .to_string();
         match std::fs::create_dir_all(&self.data)
@@ -1821,7 +1831,13 @@ impl eframe::App for App {
                 *self.update_state.lock().unwrap() = UpdateState::Idle;
                 state = UpdateState::Idle;
             }
-            if matches!(state, UpdateState::Idle | UpdateState::Downloading) {
+            let popup = self.update_popup.clone();
+            if matches!(state, UpdateState::Idle) && self.update_notified != info.tag {
+                self.update_notified = info.tag.clone();
+                popup.store(true, Ordering::SeqCst);
+                self.save_client_id();
+            }
+            if popup.load(Ordering::SeqCst) && matches!(state, UpdateState::Idle | UpdateState::Downloading) {
             egui::Area::new(egui::Id::new("update-banner"))
                 .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(18.0, -18.0))
                 .order(egui::Order::Foreground)
@@ -1835,6 +1851,9 @@ impl eframe::App for App {
                             ui.horizontal(|ui| match state {
                                 UpdateState::Idle => {
                                     ui.label(tf(self.lang, "upd_available", &info.tag));
+                                    if ui.small_button("Fermer").clicked() {
+                                        popup.store(false, Ordering::SeqCst);
+                                    }
                                     if ui.add(egui::Button::new(RichText::new(t(self.lang, "btn_download")).color(Color32::from_rgb(11, 13, 20))).fill(accent())).clicked() {
                                         *self.update_state.lock().unwrap() = UpdateState::Downloading;
                                         download_update(info.clone(), self.data.clone(), self.update_state.clone());
@@ -2111,6 +2130,19 @@ impl App {
             }
         }
 
+        if let (Some(info), UpdateState::Idle) = (
+            self.update_info.lock().unwrap().clone(),
+            self.update_state.lock().unwrap().clone(),
+        ) {
+            ui.add_space(18.0);
+            ui.strong(t(self.lang, "upd_section"));
+            ui.label(tf(self.lang, "upd_available", &info.tag));
+            if ui.add(egui::Button::new(RichText::new(t(self.lang, "btn_download")).color(Color32::from_rgb(11, 13, 20))).fill(accent())).clicked() {
+                *self.update_state.lock().unwrap() = UpdateState::Downloading;
+                download_update(info.clone(), self.data.clone(), self.update_state.clone());
+            }
+        }
+
         ui.add_space(18.0);
         ui.strong(t(self.lang, "custom_title"));
         ui.add_space(4.0);
@@ -2238,7 +2270,16 @@ impl App {
         } else if self.cf_key.trim().is_empty() {
             ui.weak("CurseForge n'est pas disponible dans cette version.");
         } else {
-            ui.weak("CurseForge est activé dans cette version.");
+            // Version publique : clé fournie par le projet, en lecture seule
+            ui.weak("Clé fournie par le projet (lecture seule).");
+            ui.horizontal(|ui| {
+                ui.label("Clé :");
+                ui.add_enabled(
+                    false,
+                    egui::TextEdit::singleline(&mut self.cf_key.clone()).password(!self.show_cf_key).desired_width(340.0),
+                );
+                ui.checkbox(&mut self.show_cf_key, "Afficher");
+            });
         }
 
         ui.add_space(18.0);
