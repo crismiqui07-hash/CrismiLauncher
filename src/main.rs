@@ -774,12 +774,20 @@ fn global_setting(data: &Path, key: &str) -> Option<String> {
 
 /// Clé d'API CurseForge : variable d'environnement, sinon config.json (rempli dans Paramètres).
 fn cf_key(data: &Path) -> Result<String> {
+    // Version publique : seule la clé intégrée à la compilation (secret CRISMILAUNCHER_CF_KEY) est utilisée.
+    // Ni variable d'environnement ni fichier de configuration ne peuvent la remplacer.
+    if cfg!(not(feature = "dev-tools")) {
+        return match option_env!("CRISMILAUNCHER_CF_KEY").map(str::trim).filter(|k| !k.is_empty()) {
+            Some(k) => Ok(k.to_string()),
+            None => bail!("CurseForge n'est pas disponible dans cette version"),
+        };
+    }
+    // Version DEV : variable d'environnement, clé intégrée, puis configuration locale.
     if let Ok(v) = std::env::var("CRISMILAUNCHER_CURSEFORGE_KEY") {
         if !v.trim().is_empty() {
             return Ok(v.trim().to_string());
         }
     }
-    // Clé fournie au moment de la compilation (secret CRISMILAUNCHER_CF_KEY du projet)
     if let Some(k) = option_env!("CRISMILAUNCHER_CF_KEY").map(str::trim).filter(|k| !k.is_empty()) {
         return Ok(k.to_string());
     }

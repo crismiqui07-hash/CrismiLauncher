@@ -806,7 +806,7 @@ impl App {
             "background": self.background,
             "dark": self.dark,
             "lang": self.lang.code(),
-            "curseforge_key": self.cf_key.trim(),
+            "curseforge_key": if cfg!(feature = "dev-tools") { self.cf_key.trim() } else { "" },
             "username": self.username.trim(),
             "memory": self.memory.trim(),
             "java": self.java.trim(),
@@ -1593,8 +1593,9 @@ impl eframe::App for App {
                 egui::SidePanel::right("mod_detail")
                     .frame(frame_for(ctx, bg, dark, false))
                     .show_separator_line(true)
-                    .resizable(false)
-                    .exact_width(400.0)
+                    .resizable(true)
+                    .default_width(520.0)
+                    .width_range(360.0..=900.0)
                     .show(ctx, |ui| {
                         self.mod_detail_view(ui, busy, &mut actions, &inst);
                     });
@@ -1629,8 +1630,9 @@ impl eframe::App for App {
         if self.view == View::Modpacks && self.mp_detail.is_some() {
             egui::SidePanel::right("mp_detail")
                 .frame(frame_for(ctx, bg, dark, false))
-                .resizable(false)
-                .exact_width(400.0)
+                .resizable(true)
+                .default_width(520.0)
+                .width_range(360.0..=900.0)
                 .show(ctx, |ui| {
                     self.modpack_detail_view(ui, busy, &mut actions);
                 });
@@ -2224,17 +2226,20 @@ impl App {
 
         ui.add_space(18.0);
         ui.strong("CurseForge");
-        ui.weak("Clé d'API gratuite à demander sur console.curseforge.com.");
-        ui.horizontal(|ui| {
-            ui.label("Clé :");
-            ui.add_enabled(cfg!(feature = "dev-tools"), egui::TextEdit::singleline(&mut self.cf_key).password(true).desired_width(340.0));
-            if !cfg!(feature = "dev-tools") {
-                ui.weak("Clé gérée par le projet : modifiable seulement dans la version DEV.");
-            }
-            if icon_button(ui, Ico::Check, t(self.lang, "btn_save"), egui::Vec2::ZERO, true).clicked() {
-                *save_id = true;
-            }
-        });
+        if cfg!(feature = "dev-tools") {
+            ui.weak("Clé d'API gratuite à demander sur console.curseforge.com.");
+            ui.horizontal(|ui| {
+                ui.label("Clé :");
+                ui.add(egui::TextEdit::singleline(&mut self.cf_key).password(true).desired_width(340.0));
+                if icon_button(ui, Ico::Check, t(self.lang, "btn_save"), egui::Vec2::ZERO, true).clicked() {
+                    *save_id = true;
+                }
+            });
+        } else if self.cf_key.trim().is_empty() {
+            ui.weak("CurseForge n'est pas disponible dans cette version.");
+        } else {
+            ui.weak("CurseForge est activé dans cette version.");
+        }
 
         ui.add_space(18.0);
         ui.strong(t(self.lang, "section_data"));
@@ -2947,6 +2952,10 @@ fn read_global(data: &Path, key: &str) -> Option<String> {
 }
 
 fn read_cf_key(data: &Path) -> Option<String> {
+    // Version publique : la clé intégrée seulement, jamais affichée ni modifiable.
+    if cfg!(not(feature = "dev-tools")) {
+        return option_env!("CRISMILAUNCHER_CF_KEY").map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    }
     if let Some(k) = option_env!("CRISMILAUNCHER_CF_KEY").map(str::trim).filter(|k| !k.is_empty()) {
         return Some(k.to_string());
     }
