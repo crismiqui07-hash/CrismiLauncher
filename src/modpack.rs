@@ -83,7 +83,7 @@ pub async fn latest_mrpack(http: &reqwest::Client, project: &str) -> Result<(Vec
     Ok((bytes, index))
 }
 
-fn read_index(bytes: &[u8]) -> Result<Value> {
+pub fn read_index(bytes: &[u8]) -> Result<Value> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).context("archive .mrpack invalide")?;
     let mut entry = zip.by_name("modrinth.index.json").context("modrinth.index.json absent")?;
     let mut text = String::new();

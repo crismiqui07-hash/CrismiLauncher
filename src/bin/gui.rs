@@ -404,6 +404,8 @@ struct UpdateInfo {
     tag: String,
     url: String,
     name: String,
+    /// Empreinte SHA-256 attendue, si GitHub la fournit
+    digest: Option<String>,
 }
 
 /// Avancement d'une mise à jour.
@@ -433,6 +435,8 @@ struct App {
     pack_source: usize,
     /// Source des modpacks : 0 Modrinth, 1 CurseForge
     mp_source: usize,
+    /// Chemin du fichier à importer (modpack ou pack d'instance)
+    import_path: String,
     /// Dernière source (et type) effectivement chargés : déclenche le rechargement
     pack_loaded: String,
     mp_loaded_src: usize,
@@ -643,6 +647,7 @@ impl App {
             pack_kind: 0,
             pack_source: 0,
             mp_source: 0,
+            import_path: String::new(),
             pack_loaded: String::new(),
             mp_loaded_src: 0,
             pack_query: String::new(),
@@ -1820,7 +1825,7 @@ impl eframe::App for App {
         if let Some(info) = update {
             let mut state = self.update_state.lock().unwrap().clone();
             // Installeur déjà téléchargé (session précédente) : rien à afficher, il est prêt
-            let candidate = self.data.join("updates").join(&info.name);
+            let candidate = update_path(&self.data, &info);
             if matches!(state, UpdateState::Idle) && candidate.exists() {
                 state = UpdateState::Ready(candidate);
                 *self.update_state.lock().unwrap() = state.clone();
@@ -2053,6 +2058,17 @@ impl App {
         ui.weak(self.data.join("instances").join(&inst.name).display().to_string());
         ui.add_space(20.0);
         ui.separator();
+        ui.strong("Partager");
+        ui.weak("Exporte l'instance dans un fichier .crismipack (mods, configuration, packs). Les mondes sont exclus.");
+        if ui.add_enabled(!busy && !is_running, egui::Button::new("Exporter l'instance")).clicked() {
+            actions.push(Action::Cli(vec![
+                "instances".into(),
+                "export".into(),
+                inst.name.clone(),
+                default_export_path(&inst.name).to_string_lossy().into_owned(),
+            ]));
+        }
+        ui.add_space(14.0);
         ui.strong("Zone dangereuse");
         if !self.confirm_delete {
             if ui
@@ -3124,12 +3140,18 @@ fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(ctx.load_texture("logo", color, egui::TextureOptions::LINEAR))
 }
 
-/// Compare deux versions « 0.2.0 » et « v0.10.1 » : true si `tag` est plus récente que `current`.
+/// Parties numériques d'une version : « v0.10.1-rc1 » -> [0, 10, 1].
+fn version_parts(v: &str) -> Vec<u64> {
+    v.trim()
+        .trim_start_matches('v')
+        .split('.')
+        .map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// `tag` est-elle plus récente que `current` ?
 fn is_newer(tag: &str, current: &str) -> bool {
-    let parse = |v: &str| -> Vec<u64> {
-        v.trim_start_matches('v').split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect()
-    };
-    let (a, b) = (parse(tag), parse(current));
+    let (a, b) = (version_parts(tag), version_parts(current));
     for i in 0..a.len().max(b.len()) {
         let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
         if x != y {
@@ -3139,13 +3161,24 @@ fn is_newer(tag: &str, current: &str) -> bool {
     false
 }
 
-/// Le fichier de release correspond-il à l'installeur de ce système ?
+/// Nom exact de l'installeur de ce système (exclut .sha256, .zip, sources...).
 fn installer_matches(name: &str) -> bool {
     if cfg!(windows) {
-        name.contains("windows") && name.ends_with(".exe")
+        name.starts_with("CrismiLauncher-Setup-windows") && name.ends_with(".exe")
     } else {
-        name.contains("linux") && !name.ends_with(".zip")
+        name.starts_with("CrismiLauncher-Setup-linux") && !name.contains('.')
     }
+}
+
+/// Dossier de téléchargement d'une version : data/updates/<tag>/ (une version ne peut pas en remplacer une autre).
+fn update_dir(data: &Path, tag: &str) -> PathBuf {
+    let safe: String = tag.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
+    data.join("updates").join(safe)
+}
+
+/// Chemin final de l'installeur téléchargé (existe seulement après vérification).
+fn update_path(data: &Path, info: &UpdateInfo) -> PathBuf {
+    update_dir(data, &info.tag).join(&info.name)
 }
 
 /// Interroge la dernière release en arrière-plan. Silencieux en cas d'échec (hors ligne, limite de l'API).
@@ -3177,14 +3210,22 @@ fn check_for_update(slot: Arc<Mutex<Option<UpdateInfo>>>) {
         let (Some(name), Some(url)) = (asset["name"].as_str(), asset["browser_download_url"].as_str()) else {
             return;
         };
-        *slot.lock().unwrap() = Some(UpdateInfo { tag: tag.to_string(), url: url.to_string(), name: name.to_string() });
+        // Empreinte SHA-256 publiée par GitHub (« sha256:… »), si elle existe
+        let digest = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(|h| h.to_lowercase());
+        *slot.lock().unwrap() = Some(UpdateInfo {
+            tag: tag.to_string(),
+            url: url.to_string(),
+            name: name.to_string(),
+            digest,
+        });
     });
 }
 
-/// Télécharge l'installeur de la nouvelle version dans data/updates/.
+/// Télécharge l'installeur dans son dossier de version. Le fichier final n'apparaît qu'après vérification.
 fn download_update(info: UpdateInfo, data: PathBuf, state: Arc<Mutex<UpdateState>>) {
     thread::spawn(move || {
         let result: Result<PathBuf, String> = (|| {
+            use sha2::{Digest, Sha256};
             let client = reqwest::blocking::Client::builder()
                 .user_agent("crismilauncher")
                 .timeout(Duration::from_secs(900))
@@ -3196,14 +3237,30 @@ fn download_update(info: UpdateInfo, data: PathBuf, state: Arc<Mutex<UpdateState
                 .and_then(|r| r.error_for_status())
                 .and_then(|r| r.bytes())
                 .map_err(|e| format!("téléchargement impossible : {e}"))?;
-            let dir = data.join("updates");
+            if let Some(expected) = &info.digest {
+                let actual = format!("{:x}", Sha256::digest(&bytes));
+                if &actual != expected {
+                    return Err("empreinte SHA-256 incorrecte : téléchargement rejeté".to_string());
+                }
+            }
+            let dir = update_dir(&data, &info.tag);
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let part = dir.join(format!("{}.part", info.name));
             let path = dir.join(&info.name);
-            std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+            std::fs::write(&part, &bytes).map_err(|e| e.to_string())?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+                std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+            }
+            std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+            // Une seule version téléchargée à la fois : on supprime les autres
+            if let Ok(entries) = std::fs::read_dir(data.join("updates")) {
+                for e in entries.flatten() {
+                    if e.path() != dir && e.path().is_dir() {
+                        let _ = std::fs::remove_dir_all(e.path());
+                    }
+                }
             }
             Ok(path)
         })();
@@ -3214,12 +3271,46 @@ fn download_update(info: UpdateInfo, data: PathBuf, state: Arc<Mutex<UpdateState
     });
 }
 
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn comparaison_des_versions() {
+        assert!(is_newer("v0.2.8", "0.2.7"));
+        assert!(is_newer("0.10.0", "0.9.9"));
+        assert!(!is_newer("v0.2.7", "0.2.7"));
+        assert!(!is_newer("0.2.6", "0.2.7"));
+        assert!(is_newer("v0.3.0-rc1", "0.2.9"));
+    }
+
+    #[test]
+    fn installeur_exact() {
+        if cfg!(windows) {
+            assert!(installer_matches("CrismiLauncher-Setup-windows-x86_64.exe"));
+            assert!(!installer_matches("CrismiLauncher-Setup-windows-x86_64.exe.sha256"));
+        } else {
+            assert!(installer_matches("CrismiLauncher-Setup-linux-x86_64"));
+            assert!(!installer_matches("CrismiLauncher-Setup-linux-x86_64.sha256"));
+            assert!(!installer_matches("CrismiLauncher-installateurs.zip"));
+        }
+    }
+}
+
 /// Ouvre une adresse dans le navigateur par défaut.
 fn open_url(url: &str) {
     #[cfg(target_os = "windows")]
     let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
     #[cfg(not(target_os = "windows"))]
     let _ = Command::new("xdg-open").arg(url).spawn();
+}
+
+/// Fichier d'export par défaut : ~/Téléchargements/<nom>.crismipack.
+fn default_export_path(name: &str) -> PathBuf {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
+    let fr = home.join("Téléchargements");
+    let dir = if fr.exists() { fr } else { home.join("Downloads") };
+    dir.join(format!("{name}.crismipack"))
 }
 
 /// Horodatage (secondes Unix, UTC) lisible : « 29/12/2026 14:05 ».
@@ -3858,6 +3949,17 @@ impl App {
             );
         }
         ui.heading(t(self.lang, "nav_modpacks"));
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.import_path)
+                    .hint_text("Fichier .crismipack, .mrpack ou modpack CurseForge (.zip)")
+                    .desired_width(420.0),
+            );
+            let ready = !busy && !self.import_path.trim().is_empty();
+            if ui.add_enabled(ready, egui::Button::new("Importer un fichier")).clicked() {
+                actions.push(Action::Cli(vec!["instances".into(), "import".into(), self.import_path.trim().to_string()]));
+            }
+        });
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.mp_source, 0, "Modrinth");
             ui.selectable_value(&mut self.mp_source, 1, "CurseForge");

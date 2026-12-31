@@ -391,7 +391,7 @@ fn run_install(s: Settings, tx: Sender<Msg>) -> Result<(), String> {
     }
     std::fs::write(
         dir.join("install.json"),
-        serde_json::json!({ "version": VERSION, "dir": s.dir }).to_string(),
+        serde_json::json!({ "version": VERSION.trim_start_matches('v'), "dir": s.dir }).to_string(),
     )
     .map_err(|e| e.to_string())?;
     say(&format!("lanceur installé dans {}", dir.display()));

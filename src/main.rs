@@ -200,6 +200,24 @@ enum InstCmd {
         name: String,
         new_name: String,
     },
+    /// Exporte une instance dans un fichier .crismipack (mods, config, packs ; sans les mondes par défaut)
+    Export {
+        name: String,
+        /// Fichier de sortie, par ex. ~/Téléchargements/Survie.crismipack
+        file: PathBuf,
+        /// Inclure aussi les mondes (saves/)
+        #[arg(long)]
+        with_saves: bool,
+    },
+    /// Importe un fichier .crismipack, .mrpack (Modrinth) ou un modpack CurseForge (.zip)
+    Import {
+        file: PathBuf,
+        /// Nom de la nouvelle instance (par défaut : celui du modpack)
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, default_value_t = 8)]
+        jobs: usize,
+    },
     /// Affiche le dossier d'une instance
     Path {
         name: String,
@@ -556,6 +574,17 @@ async fn main() -> Result<()> {
                 println!("✓ instance « {name} » mise à jour");
                 Ok(())
             }
+            InstCmd::Export { name, file, with_saves } => {
+                let count = export_instance(&data, &name, &file, with_saves)?;
+                println!("✓ instance « {name} » exportée ({count} fichiers) : {}", file.display());
+                Ok(())
+            }
+            InstCmd::Import { file, name, jobs } => {
+                let http = auth::http_client()?;
+                let created = import_pack(&http, &data, &cache, &file, name, jobs).await?;
+                println!("✓ instance « {created} » importée depuis {}", file.display());
+                Ok(())
+            }
             InstCmd::Duplicate { name, new_name } => {
                 let src = data.join("instances").join(read_meta(&data, &name)?.name);
                 let new_name = new_name.trim().to_string();
@@ -799,6 +828,165 @@ fn cf_key(data: &Path) -> Result<String> {
         }
     }
     bail!("clé CurseForge manquante : ajoute-la dans Paramètres (ou la variable CRISMILAUNCHER_CURSEFORGE_KEY)")
+}
+
+/// Format d'échange CrismiLauncher : zip avec crismi-pack.json, instance.json et .minecraft/.
+const PACK_META: &str = "crismi-pack.json";
+
+/// Ajoute récursivement les fichiers de `dir` à l'archive, sous le préfixe `.minecraft/`.
+fn add_pack_dir(
+    zip: &mut zip::ZipWriter<std::fs::File>,
+    opts: zip::write::SimpleFileOptions,
+    base: &Path,
+    dir: &Path,
+    skip: &[&str],
+    count: &mut usize,
+) -> Result<()> {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let rel = path.strip_prefix(base)?.to_string_lossy().replace('\\', "/");
+        if skip.iter().any(|s| rel == *s || rel.starts_with(&format!("{s}/"))) {
+            continue;
+        }
+        if path.is_dir() {
+            add_pack_dir(zip, opts, base, &path, skip, count)?;
+        } else {
+            zip.start_file(format!(".minecraft/{rel}"), opts)?;
+            std::io::copy(&mut std::fs::File::open(&path)?, zip)?;
+            *count += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Exporte une instance dans un .crismipack.
+fn export_instance(data: &Path, name: &str, file: &Path, with_saves: bool) -> Result<usize> {
+    use std::io::Write;
+    let root = data.join("instances").join(name);
+    let meta_raw = std::fs::read(root.join("instance.json")).with_context(|| format!("instance « {name} » introuvable"))?;
+    let meta: InstanceMeta = serde_json::from_slice(&meta_raw)?;
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(file)?);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let manifest = serde_json::json!({
+        "format": "crismilauncher",
+        "version": 1,
+        "name": meta.name,
+        "minecraft_version": meta.minecraft_version,
+        "loader": meta.loader,
+        "loader_version": meta.loader_version,
+    });
+    zip.start_file(PACK_META, opts)?;
+    zip.write_all(manifest.to_string().as_bytes())?;
+    zip.start_file("instance.json", opts)?;
+    zip.write_all(&meta_raw)?;
+    let mut skip = vec!["logs", "crash-reports", "cache"];
+    if !with_saves {
+        skip.push("saves");
+    }
+    let mut count = 0usize;
+    let mc_dir = root.join(".minecraft");
+    if mc_dir.exists() {
+        add_pack_dir(&mut zip, opts, &mc_dir, &mc_dir, &skip, &mut count)?;
+    }
+    zip.finish()?;
+    Ok(count)
+}
+
+/// Nom d'instance libre : « Nom », puis « Nom (2) », « Nom (3) »…
+fn free_instance_name(data: &Path, base: &str) -> String {
+    let dir = data.join("instances");
+    if !dir.join(base).exists() {
+        return base.to_string();
+    }
+    (2..).map(|n| format!("{base} ({n})")).find(|n| !dir.join(n).exists()).unwrap_or_else(|| base.to_string())
+}
+
+/// Importe un .crismipack, un .mrpack ou un modpack CurseForge. Renvoie le nom de l'instance créée.
+async fn import_pack(
+    http: &reqwest::Client,
+    data: &Path,
+    cache: &Cache,
+    file: &Path,
+    name: Option<String>,
+    jobs: usize,
+) -> Result<String> {
+    use std::io::Read;
+    let bytes = std::fs::read(file).with_context(|| format!("fichier introuvable : {}", file.display()))?;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes))?;
+    let names: Vec<String> = zip.file_names().map(String::from).collect();
+
+    if names.iter().any(|n| n == PACK_META) {
+        // Format CrismiLauncher : on restaure les fichiers, puis on installe le loader
+        let mut manifest_text = String::new();
+        zip.by_name(PACK_META)?.read_to_string(&mut manifest_text)?;
+        let manifest: serde_json::Value = serde_json::from_str(&manifest_text)?;
+        let base = name.clone().or_else(|| manifest["name"].as_str().map(String::from)).unwrap_or_else(|| "Import".to_string());
+        let created = free_instance_name(data, &base);
+        let root = data.join("instances").join(&created);
+        let mc_dir = root.join(".minecraft");
+        std::fs::create_dir_all(&mc_dir)?;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i)?;
+            let Some(rel) = entry.name().strip_prefix(".minecraft/").map(String::from) else { continue };
+            if rel.is_empty() || entry.is_dir() || rel.contains("..") || rel.starts_with('/') {
+                continue;
+            }
+            let dest = mc_dir.join(&rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut buf = Vec::new();
+            entry.read_to_end(&mut buf)?;
+            std::fs::write(dest, buf)?;
+        }
+        let mut meta: serde_json::Value = {
+            let mut text = String::new();
+            zip.by_name("instance.json")?.read_to_string(&mut text)?;
+            serde_json::from_str(&text)?
+        };
+        meta["name"] = serde_json::json!(created);
+        meta["last_played"] = serde_json::json!(0);
+        std::fs::write(root.join("instance.json"), serde_json::to_vec_pretty(&meta)?)?;
+        let mc = manifest["minecraft_version"].as_str().context("pack sans version de Minecraft")?;
+        let loader = manifest["loader"].as_str().unwrap_or("vanilla");
+        let loader_version = manifest["loader_version"].as_str().filter(|v| !v.is_empty());
+        install(data, cache, mc, &created, jobs, loader, loader_version).await?;
+        return Ok(created);
+    }
+
+    if names.iter().any(|n| n == "modrinth.index.json") {
+        // Modpack Modrinth (.mrpack)
+        let index = modpack::read_index(&bytes)?;
+        let base = name.clone().or_else(|| index["name"].as_str().map(String::from)).unwrap_or_else(|| "Modpack".to_string());
+        let created = free_instance_name(data, &base);
+        let mc = index["dependencies"]["minecraft"].as_str().context("modpack sans version de Minecraft")?.to_string();
+        let (loader, loader_version) = modpack::loader_of(&index)?;
+        install(data, cache, &mc, &created, jobs, loader, Some(&loader_version)).await?;
+        let mc_dir = data.join("instances").join(&created).join(".minecraft");
+        modpack::apply(http, &mc_dir, &index, &bytes).await?;
+        return Ok(created);
+    }
+
+    if names.iter().any(|n| n == "manifest.json") {
+        // Modpack CurseForge
+        let manifest = curseforge::read_manifest_from(&bytes)?;
+        let base = name.clone().or_else(|| manifest["name"].as_str().map(String::from)).unwrap_or_else(|| "Modpack".to_string());
+        let created = free_instance_name(data, &base);
+        let mc = manifest["minecraft"]["version"].as_str().context("modpack sans version de Minecraft")?.to_string();
+        let (loader, loader_version) = curseforge::cf_loader(&manifest)?;
+        install(data, cache, &mc, &created, jobs, loader, Some(&loader_version)).await?;
+        let key = cf_key(data)?;
+        let mc_dir = data.join("instances").join(&created).join(".minecraft");
+        curseforge::apply_modpack(http, &key, &mc_dir, &manifest, &bytes).await?;
+        return Ok(created);
+    }
+
+    bail!("format non reconnu : attendu un .crismipack, un .mrpack (Modrinth) ou un modpack CurseForge (.zip)")
 }
 
 /// Journal des téléchargements (mods, modpacks, packs) : data/downloads.log

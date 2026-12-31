@@ -333,3 +333,8 @@ pub async fn apply_modpack(http: &reqwest::Client, key: &str, mc_dir: &Path, man
     }
     Ok(count)
 }
+
+/// Lit manifest.json d'une archive de modpack CurseForge déjà en mémoire.
+pub fn read_manifest_from(bytes: &[u8]) -> Result<Value> {
+    read_manifest(bytes)
+}
