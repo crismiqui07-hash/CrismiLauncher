@@ -815,12 +815,22 @@ impl App {
     fn save_client_id(&mut self) {
         let id = self.client_id.trim().to_string();
         self.client_id = id.clone();
+        // La clé enregistrée n'est jamais effacée par une sauvegarde : une valeur vide en mémoire
+        // (version publique, clé fournie à la compilation) garde celle déjà présente dans config.json.
+        let stored_cf_key = read_cfg_value(&self.data, "curseforge_key")
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_default();
+        let cf_key = if cfg!(feature = "dev-tools") && !self.cf_key.trim().is_empty() {
+            self.cf_key.trim().to_string()
+        } else {
+            stored_cf_key
+        };
         let content = serde_json::json!({
             "azure_client_id": id,
             "background": self.background,
             "dark": self.dark,
             "lang": self.lang.code(),
-            "curseforge_key": if cfg!(feature = "dev-tools") { self.cf_key.trim() } else { "" },
+            "curseforge_key": cf_key,
             "username": self.username.trim(),
             "memory": self.memory.trim(),
             "java": self.java.trim(),
@@ -2056,6 +2066,10 @@ impl App {
             ui.strong("Emplacement");
         });
         ui.weak(self.data.join("instances").join(&inst.name).display().to_string());
+        ui.add_space(6.0);
+        if ui.add(egui::Button::new("Ouvrir le dossier de l'instance")).clicked() {
+            open_folder(&self.data.join("instances").join(&inst.name));
+        }
         ui.add_space(20.0);
         ui.separator();
         ui.strong("Partager");
@@ -2868,7 +2882,11 @@ impl App {
                 ui.heading(hit.title.clone());
                 ui.weak(format!("par {}", hit.author));
                 if !hit.slug.is_empty() {
-                    ui.hyperlink_to("Voir sur Modrinth", format!("https://modrinth.com/mod/{}", hit.slug));
+                    if hit.project_id.starts_with("cf:") {
+                        ui.hyperlink_to("Voir sur CurseForge", format!("https://www.curseforge.com/minecraft/mc-mods/{}", hit.slug));
+                    } else {
+                        ui.hyperlink_to("Voir sur Modrinth", format!("https://modrinth.com/mod/{}", hit.slug));
+                    }
                 }
             });
         });
@@ -4088,7 +4106,11 @@ impl App {
                 ui.heading(hit.title.clone());
                 ui.weak(format!("{} téléchargements", fmt_count(hit.downloads)));
                 if !hit.slug.is_empty() {
-                    ui.hyperlink_to("Voir sur Modrinth", format!("https://modrinth.com/modpack/{}", hit.slug));
+                    if hit.project_id.starts_with("cf:") {
+                        ui.hyperlink_to("Voir sur CurseForge", format!("https://www.curseforge.com/minecraft/modpacks/{}", hit.slug));
+                    } else {
+                        ui.hyperlink_to("Voir sur Modrinth", format!("https://modrinth.com/modpack/{}", hit.slug));
+                    }
                 }
             });
         });
